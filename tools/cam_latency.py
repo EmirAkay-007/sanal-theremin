@@ -52,6 +52,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--fourcc", default="MJPG", help="requested FOURCC; empty string = do not set")
     p.add_argument("--msmf-hw-transforms", choices=("on", "off"), default="on",
                    help=f"sets {MSMF_HW_ENV} before cv2 is imported (MSMF only)")
+    p.add_argument("--mirror", action="store_true",
+                   help="flip the camera frame horizontally (camera filming the screen through a mirror)")
     p.add_argument("--panel-width", type=int, default=520, help="width of the counter panel in pixels")
     p.add_argument("--warmup", type=float, default=1.0,
                    help="seconds excluded from the draw-loop and camera statistics")
@@ -187,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 h = frame.shape[0]
                 canvas = np.zeros((h, args.panel_width + frame.shape[1], 3), dtype=np.uint8)
-                canvas[:, args.panel_width:] = frame
+                canvas[:, args.panel_width:] = frame[:, ::-1] if args.mirror else frame
 
                 now = time.perf_counter()
                 counter_ms = int((now - t_start) * 1000.0) % 1_000_000

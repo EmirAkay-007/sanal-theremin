@@ -1,7 +1,7 @@
 # Ölçümler
 
 Ölçülmüş rakamlar burada tutulur. Tahmin yazılmaz; ölçülmemiş hücre boş kalır.
-Ölçüm yöntemi ve araçlar: [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 2. Kararlar: [kararlar.md](kararlar.md).
+Ölçüm yöntemi ve araçlar: [faz0.md](faz0.md) (adım adım rehber), [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 2. Kararlar: [kararlar.md](kararlar.md).
 
 ---
 
@@ -11,9 +11,9 @@
 
 Her ölçüm oturumu için bir satır. Ölçümler prizde ve hep aynı güç modunda yapılır.
 
-| Tarih | Prizde mi | Windows güç modu | Ses iyileştirmeleri (enhancements) | Not |
-|---|---|---|---|---|
-| | | | | |
+| Tarih | Prizde mi | Windows güç modu | Ses iyileştirmeleri (hoparlör / mikrofon) | Loopback yöntemi (hoparlör+mikrofon / kablo) | Not |
+|---|---|---|---|---|---|
+| | | | | | |
 
 ### Sistem
 
@@ -23,7 +23,11 @@ Her ölçüm oturumu için bir satır. Ölçümler prizde ve hep aynı güç mod
 | `requirements-windows.lock` commit'i | |
 | Kamera adı (`Get-PnpDevice` / ffmpeg) | |
 | Ses çıkış cihazı (WASAPI) | |
-| Cihazın varsayılan biçimi (bit, Hz) | |
+| Çıkış cihazının varsayılan biçimi (bit, Hz) | |
+| Ses giriş cihazı (WASAPI, loopback) | |
+| Giriş cihazının varsayılan biçimi (bit, Hz) | |
+| Exclusive izni (çıkış / giriş) | |
+| Ekran ve yenileme hızı (Hz) | |
 
 ### Kamera: desteklenen modlar (ffmpeg `-list_options`)
 
@@ -33,32 +37,38 @@ Her ölçüm oturumu için bir satır. Ölçümler prizde ve hep aynı güç mod
 
 ### Kamera: sonda (`tools/camera_probe.py`)
 
-| Backend | İstenen format / çözünürlük / fps | Gerçekleşen format / çözünürlük / fps | BUFFERSIZE istenen → okunan | Açılma süresi (ms) | Ölçülen fps | Kare aralığı ort. (ms) | Kare aralığı p95 (ms) | Işık |
-|---|---|---|---|---|---|---|---|---|
-| DSHOW | | | | | | | | iyi |
-| DSHOW | | | | | | | | loş |
-| MSMF | | | | | | | | iyi |
-| MSMF | | | | | | | | loş |
+Satırları araç yazdırır; "Işık" elle doldurulur. HW dönüşümleri: MSMF için `--msmf-hw-transforms` (on = OpenCV varsayılanı); DSHOW'da yok (-). MSMF'de "gerçekleşen format" kameranın değil, OpenCV'nin çıkış formatıdır ([faz0.md](faz0.md) 3.3).
+
+| Backend | HW dönüşümleri | İstenen format / çözünürlük / fps | Gerçekleşen format / çözünürlük / fps | BUFFERSIZE istenen → okunan | Açılma → ilk kare (ms) | Ölçülen fps | Kare aralığı ort. (ms) | Kare aralığı p95 (ms) | Işık |
+|---|---|---|---|---|---|---|---|---|---|
+| DSHOW | - | | | | | | | | iyi |
+| DSHOW | - | | | | | | | | loş |
+| MSMF | on | | | | | | | | iyi |
+| MSMF | on | | | | | | | | loş |
+| MSMF | off | | | | | | | | iyi |
+| MSMF | off | | | | | | | | loş |
 
 ### Kamera: cam-to-screen gecikmesi (`tools/cam_latency.py` + telefon fotoğrafı)
 
-| Backend | Çözünürlük / fps | Örnek sayısı | Ortalama (ms) | Min (ms) | Maks (ms) |
-|---|---|---|---|---|---|
-| DSHOW | | | | | |
-| MSMF | | | | | |
+Gecikme = canlı sayaç − kamera karesindeki sayaç. Kamera + yakalama + çizim + ekran gecikmesini birlikte içerir; kamera gecikmesi için üst sınırdır. Çizim döngüsü sütunları aracın çıkışta yazdığı "Draw loop" satırından.
+
+| Backend | Çözünürlük / fps | Ekran Hz | Örnek sayısı | Ortalama (ms) | Min (ms) | Maks (ms) | Çizim döngüsü ort. (ms) | Çizim döngüsü p95 (ms) |
+|---|---|---|---|---|---|---|---|---|
+| DSHOW | | | | | | | | |
+| MSMF | | | | | | | | |
 
 ### Ses: WASAPI (`tools/audio_probe.py`)
 
-| Mod | Örnekleme hızı | Blok | `stream.latency` (ms) | Loopback tık (ms) | Underflow / süre | Not |
-|---|---|---|---|---|---|---|
-| shared | | 128 | | | | |
-| shared | | 256 | | | | |
-| shared | | 512 | | | | |
-| exclusive | | 128 | | | | |
-| exclusive | | 256 | | | | |
-| exclusive | | 512 | | | | |
+Satırları araç yazdırır. `stream.latency` yalnız çıkış stream'inin bildirdiği gecikme. Loopback: çapraz korelasyonla bulunan gidiş-dönüş (çıkış + giriş) gecikmesi, güvenilir tıkların ortalaması (min–maks); çıkış gecikmesi için üst sınır. Güvenilirlik: güvenilir tık sayısı / toplam ve en düşük tepe/gürültü oranı (18 dB altı güvenilmez sayılır). Loopback yöntemi "Ölçüm koşulları" tablosunda.
 
-Loopback tık süresi çıkış + giriş gecikmesidir; çıkış gecikmesi için üst sınır.
+| Mod | Örnekleme hızı | Blok | `stream.latency` (ms) | Underflow / süre | Loopback gidiş-dönüş (ms) | Güvenilirlik | Not |
+|---|---|---|---|---|---|---|---|
+| shared | | 128 | | | | | |
+| shared | | 256 | | | | | |
+| shared | | 512 | | | | | |
+| exclusive | | 128 | | | | | |
+| exclusive | | 256 | | | | | |
+| exclusive | | 512 | | | | | |
 
 ### LatencyMon (çıtırtı görülürse)
 

@@ -11,7 +11,9 @@ comparison.
 ## Status
 
 **Phase 0: environment and measurements.** The repository holds the setup
-scripts and the design documents. No application code yet.
+scripts, the Phase 0 measurement tools (`tools/`, run guide in
+[`docs/faz0.md`](docs/faz0.md)) and the design documents. No application code
+yet.
 
 | Phase | Scope |
 |---|---|

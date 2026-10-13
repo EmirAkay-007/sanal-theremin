@@ -71,3 +71,21 @@ Açık kalan, numarasız iki konu: WASAPI shared/exclusive seçimi ve kamera bac
 | `.vscode/` | Yalnızca `settings.json` repoya girer. Yorumlayıcı yolu sabit yazılmaz. Linux anahtarında `"PYTHONPATH": null` (null değişkeni siler, boş string tanımlı bırakır). |
 | Lisans | Şimdilik yok; repo private. Public'e geçerken eklenecek. |
 | libportaudio2 | Bulutta yoksa `sounddevice` import hatası kurulum hatası sayılmaz. |
+
+---
+
+## 2026-10-13 — Faz 0 ölçüm araçları (Thread 2) kararları
+
+Kaynak: Emir'in Thread 2 önerisine onayı ve cevapları. Çalıştırma rehberi: [faz0.md](faz0.md).
+
+| Konu | Karar |
+|---|---|
+| OpenCV sürümü | Araçlar OpenCV 5'e (lock'ta `opencv-contrib-python` 5.0.0.93) göre yazılır; `CAP_*` sabitleri ve `VideoCapture` davranışı OpenCV 5 kaynağından doğrulanır. |
+| MSMF donanım dönüşümleri | `camera_probe.py` ve `cam_latency.py`'de `--msmf-hw-transforms on/off` bayrağı. `OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS`, `cv2` import edilmeden önce `os.environ` ile ayarlanır. Açık ve kapalı durumda hem açılma süresi hem fps ölçülür. |
+| Kamera ısınması | İlk saniyelerin kareleri (otomatik pozlama oturana kadar) istatistiğe katılmaz. |
+| Işık | Kamera ölçümleri iyi aydınlatmada yapılır; düşük ışık etkisi için loş ışıkta da tekrarlanır. |
+| `cam_latency.py` | Kamera kareleri ayrı thread'de okunur, sayaç çizim döngüsü hızında çizilir. Ölçüm süresince `winmm.timeBeginPeriod(1)`, çıkışta `timeEndPeriod(1)`. Araç çizim döngüsünün gerçek aralığını (ortalama, p95) yazar. Sonuç kamera + yakalama + çizim + ekran gecikmesidir; kamera gecikmesi için üst sınır. `olcumler.md` kamera gecikmesi tablosunda ekran yenileme hızı (Hz) sütunu var. |
+| Exclusive mod | Cihazda exclusive izni kapalıysa `audio_probe.py` hatayı yazar ve devam eder, çökmez. |
+| Loopback yöntemi | Ana yöntem: dahili hoparlör + dahili mikrofon. Kablo (TRRS ayırıcı) yedek yöntem; tık tespiti tutarsız çıkarsa ona geçilir. Amaç karşılaştırma (shared/exclusive, blok 128/256/512); gidiş-dönüş üst sınırı bunun için yeterli. |
+| Ses iyileştirmeleri | Ölçümden önce hoparlörde ve mikrofonda kapatılır. |
+| Tık tespiti | Çapraz korelasyonla. Her tık için güvenilirlik değeri: korelasyon tepesinin gürültüye oranı (dB). |

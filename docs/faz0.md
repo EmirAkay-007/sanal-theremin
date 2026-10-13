@@ -1,0 +1,317 @@
+# Faz 0 — Ölçüm rehberi (Windows 11, PowerShell)
+
+Bu rehber Faz 0 ölçümlerini adım adım yaptırır. Her adımda: ne yapılır, neden, beklenen çıktı ve "sorun varsa ne görürüm".
+Sonuçlar [olcumler.md](olcumler.md)'ye yazılır. Yöntemin gerekçesi: [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 2. Kararlar: [kararlar.md](kararlar.md).
+
+Araçlar `tools/` altında, her biri tek dosya ve `--help` ile tüm seçeneklerini gösterir:
+
+| Araç | Ölçtüğü |
+|---|---|
+| `tools/camera_probe.py` | İstenen/gerçekleşen format, çözünürlük, fps, BUFFERSIZE; açılma süresi; gerçek fps ve kare aralığı (ort., p95) |
+| `tools/cam_latency.py` | Ekranda ms sayacı + kamera karesi (telefon fotoğrafıyla cam-to-screen gecikmesi); çizim döngüsü aralığı |
+| `tools/audio_probe.py` | WASAPI shared/exclusive × blok 128/256/512: `stream.latency`, underflow, loopback tık gidiş-dönüşü |
+
+Örnek çıktılardaki `…` yerleri senin ölçümünle dolacak; buradaki örnekler yalnızca çıktının biçimini gösterir, rakam değildir.
+
+---
+
+## 1. Ölçüm koşulları (her oturumda)
+
+- **Prizde ve hep aynı güç modunda** (Ayarlar → Sistem → Güç ve pil → Güç modu: "En iyi performans"). Neden: i7-13650HX'te güç tasarrufu iş parçacıklarını E-çekirdeklere iter ve saati düşürür; kamera fps'i de ses callback süresi de değişir, ölçümler karşılaştırılamaz olur.
+- **İyi aydınlatma** (kamera ölçümleri). Neden: kamera loş ışıkta pozlamayı uzatır ve fps'i kendiliğinden düşürür. Bu etkiyi görmek için kamera sondası bir kez de loş ışıkta çalıştırılır; tabloda "Işık" sütunu var.
+- **Bluetooth kulaklık yok.** Dahili hoparlör veya kablolu kulaklık.
+- Arka planda video görüşmesi, tarayıcıda video, oyun gibi kamera veya ses kullanan uygulama kapalı.
+- Oturumu [olcumler.md](olcumler.md) "Ölçüm koşulları" tablosuna bir satır olarak yaz.
+
+**Sorun varsa:** Güç modu menüsü yoksa veya gri ise laptop pilde olabilir; prize tak. Dell'in kendi güç uygulaması (Dell Power Manager / Alienware Command Center) Windows'un modunu ezebilir; oradaki modu da not et.
+
+---
+
+## 2. Python ve venv
+
+### 2.1 Python 3.12 var mı?
+
+```powershell
+py -0p
+```
+
+**Beklenen:** Listede `-V:3.12` satırı ve yolu, ör. `-V:3.12 *  C:\Users\…\Python312\python.exe`.
+
+**Sorun varsa:**
+- `py` tanınmıyor: Python Launcher kurulu değil. Python 3.12'yi kur: `winget install Python.Python.3.12` veya python.org'dan 3.12 Windows installer ("py launcher" seçeneği işaretli).
+- Listede 3.12 yok: aynı kurulumla 3.12'yi ekle (diğer sürümler kalabilir).
+- `python` yazınca Microsoft Store açılıyor veya `where.exe python` ilk satırı `…\WindowsApps\python.exe`: bu Store'un yönlendirme taslağı. Ayarlar → Uygulamalar → Gelişmiş uygulama ayarları → Uygulama yürütme takma adları → `python.exe` ve `python3.exe` kapalı.
+
+### 2.2 venv'i kur ve etkinleştir
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup_venv.ps1
+.\.venv\Scripts\Activate.ps1
+python scripts\check_env.py
+```
+
+**Beklenen:** Son satır `All checks passed.`; istem satırının başında `(.venv)`.
+
+**Sorun varsa:**
+- `Activate.ps1 cannot be loaded because running scripts is disabled on this system`: PowerShell'in yürütme politikası betiği engelliyor. Bir kez:
+  ```powershell
+  Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+  ```
+  `RemoteSigned` yalnızca senin kullanıcın için yerel betiklere izin verir; internetten inen imzasız betikler yine engellenir.
+- `check_env.py` hata veriyorsa mesajı aynen kaydet; ölçüme geçme.
+
+### 2.3 Donanımsız testler
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+**Beklenen:** Son satırlar `Ran … tests` ve `OK`. Bu testler kamera ve ses kartı kullanmaz: argüman ayrıştırma, OpenCV 5 sabitleri, FOURCC çözme, istatistik ve sentetik sinyalle tık tespiti.
+
+**Sorun varsa:** `FAILED` satırındaki test adını ve hatayı kaydet; araçları çalıştırmadan önce bunu çözelim.
+
+---
+
+## 3. Kamera
+
+### 3.1 İzin ve çakışma
+
+- Ayarlar → Gizlilik ve güvenlik → Kamera: "Kamera erişimi" açık ve **"Masaüstü uygulamalarının kameranıza erişmesine izin verin" açık.** Kapalıysa OpenCV hata vermeden açılmayabilir veya siyah kare döndürebilir.
+- Aynı sayfanın altında "Son etkinlik" kamerayı en son hangi uygulamaların kullandığını gösterir. Kamera aynı anda yalnızca bir uygulamada açılabilir: Kamera uygulaması, Teams, Zoom, Discord, tarayıcı sekmeleri kapalı olmalı. Kamera LED'i yanıyorsa birisi kullanıyor.
+
+### 3.2 Kameranın adı ve DirectShow'un sunduğu modlar
+
+```powershell
+Get-PnpDevice -Class Camera,Image -PresentOnly
+winget install Gyan.FFmpeg          # bir kez; sonra yeni bir PowerShell aç
+ffmpeg -hide_banner -f dshow -list_devices true -i dummy
+ffmpeg -hide_banner -f dshow -list_options true -i video="<kamera adı>"
+```
+
+**Neden:** Windows'ta `v4l2-ctl` yok. ffmpeg, DirectShow sürücüsünün sunduğu her format × çözünürlük × fps kombinasyonunu listeler. Aradığımız: MJPG'de 640×480 ve 1280×720 için en yüksek fps.
+
+**Beklenen:** `-list_devices` çıktısında `"<kamera adı>" (video)` satırı. `-list_options` çıktısında şuna benzer satırlar:
+```
+vcodec=mjpeg  min s=1280x720 fps=… max s=1280x720 fps=…
+pixel_format=yuyv422  min s=640x480 fps=… max s=640x480 fps=…
+```
+Bunları olcumler.md "Kamera: desteklenen modlar" tablosuna yaz.
+
+**Sorun varsa:**
+- `ffmpeg` tanınmıyor: winget kurulumundan sonra PowerShell'i kapatıp yeniden aç (PATH yenilenir).
+- İki kamera görünüyorsa biri Windows Hello IR kamerası olabilir; adında "IR" geçeni değil, RGB olanı kullan. OpenCV'de `--device 0` yanlış kamerayı açarsa `--device 1` dene.
+- `-list_options` "Could not enumerate video options" veriyorsa kamera başka bir uygulamada açık.
+
+### 3.3 Kamera sondası (`tools/camera_probe.py`)
+
+Varsayılan istek: MJPG, 640×480, 30 fps, BUFFERSIZE=1; ilk 2 s ısınma kareleri sayılmaz, sonra 300 kare ölçülür. İyi ışıkta şu üç çalıştırmayı yap, sonra loş ışıkta tekrarla:
+
+```powershell
+python tools\camera_probe.py --backend dshow
+python tools\camera_probe.py --backend msmf --msmf-hw-transforms on
+python tools\camera_probe.py --backend msmf --msmf-hw-transforms off
+```
+
+Kamera daha yüksek mod destekliyorsa (3.2'deki liste) ayrıca dene, ör. `--width 1280 --height 720 --fps 60`.
+
+**Neden üç çalıştırma:** DSHOW ve MSMF'nin hangisinin daha az gecikmeli ve kararlı olduğu ölçümle seçilecek (açık konu). MSMF'nin açılışı bazı kameralarda saniyeler sürüyor; bilinen çözüm donanım dönüşümlerini kapatmak (`OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=0`). Araç bu değişkeni `cv2` import edilmeden önce ayarlar; OpenCV onu MSMF kaynağı açılırken okur. Açık/kapalı iki ayrı süreçte ölçülür.
+
+**Beklenen çıktı (biçim):**
+```
+OpenCV 5.0.0, backend DSHOW, device 0
+
+Timing (perf_counter)
+  open (constructor)    :      … ms
+  apply settings (set)  :      … ms
+  first frame (read)    :      … ms
+  open -> first frame   :      … ms
+
+set() returned (True = backend accepted the call, not proof it applied)
+  FPS        …
+  ...
+Requested vs read back (get)
+  FOURCC         MJPG  ->  …
+  size       640x480   ->  …x…   (frame array: …x…)
+  FPS           30.00  ->  …
+  BUFFERSIZE        1  ->  …
+
+Measured
+  fps                   : …
+  frame interval mean   : … ms
+  frame interval p95    : … ms
+  ...
+Row for docs/olcumler.md (fill in the light column):
+| DSHOW | - | MJPG 640x480 30 | … | 1 -> … | … | … | … | … | |
+```
+Son satırı olcumler.md'deki tabloya yapıştır ve "Işık" sütununu doldur.
+
+**Çıktıyı okurken:**
+- `set()` `True` döndürmesi ayarın uygulandığını kanıtlamaz; asıl bilgi `get` ile okunan değer ve `frame array` boyutudur.
+- **MSMF'de FOURCC satırı kameranın formatını göstermez.** OpenCV 5 kaynağına göre (`cap_msmf.cpp`) MSMF yerel formatı yalnız çözünürlük ve fps'e göre seçer; `CAP_PROP_FOURCC` dönüştürülmüş çıkış formatıdır. Bu yüzden MSMF'de FOURCC `set()` `False` döner ve okunan değer `not a FOURCC` görünebilir. MSMF'nin MJPG mi YUY2 mi kullandığını en iyi ölçülen fps gösterir (YUY2 yüksek çözünürlükte USB bant genişliği yüzünden düşük fps verir).
+- **BUFFERSIZE:** OpenCV 5 kaynağında ne DSHOW ne MSMF `CAP_PROP_BUFFERSIZE`'ı işliyor; araç yine de ayarlayıp okunan değeri yazar. Okunan değer 1 değilse tampon ayarı uygulanmıyor demektir; tabloya okunan değeri yaz.
+- **DSHOW'da ayar sırası önemli:** Genişlik/yükseklik FOURCC'siz değişirse sürücü varsayılan tipe, FPS değişirse FOURCC'siz yeniden başlar. Araç bu yüzden FPS → genişlik → yükseklik → FOURCC sırasıyla ayarlar.
+- Kare aralığı p95'i ortalamadan çok büyükse (ör. ortalama 33 ms, p95 60 ms+) kareler düzensiz geliyor: düşük ışık, USB bant genişliği veya CPU güç modu.
+
+**Sorun varsa:**
+- `ERROR: camera did not open`: izin (3.1), başka uygulama, yanlış `--device`.
+- `camera opened but returned no frame`: genelde izin kapalı veya kamera başka uygulamada.
+- MSMF'de `open -> first frame` birkaç saniye: `--msmf-hw-transforms off` ile farkı ölç; tabloda iki satır olarak dursun.
+- Ölçülen fps istenenin yarısı civarında: loş ışık (otomatik pozlama). DSHOW'da `--show-settings` sürücünün ayar penceresini açar; "düşük ışık telafisi" / otomatik pozlama oradan kapatılıp tekrar ölçülebilir. Ne değiştirdiğini "Not" olarak yaz.
+
+### 3.4 Cam-to-screen gecikmesi (`tools/cam_latency.py`)
+
+```powershell
+python tools\cam_latency.py --backend dshow
+python tools\cam_latency.py --backend msmf
+```
+
+Pencerenin solunda büyük bir ms sayacı, sağında kameradan gelen canlı kare var. Kamera sayacı görmeli: harici ekran kullanıyorsan pencereyi oraya taşı ve laptop kamerasını ona çevir; tek ekranda laptop kamerasının karşısına bir ayna koy ve aracı `--mirror` ile çalıştır (kare yatay çevrilir, sayaç düz okunur). Kameranın karesinde sayaç okunur görünmeli. Sonra **telefonla ekranın fotoğrafını çek**: fotoğrafta iki sayı görünür.
+
+`gecikme = canlı sayaç (sol) − kamera karesindeki sayaç (sağ)`
+
+10–20 fotoğraf çek; ortalama, en küçük ve en büyük değeri olcumler.md'ye yaz. DSHOW ve MSMF ayrı ayrı. `q` veya `Esc` ile çık; araç çıkışta istatistikleri yazar.
+
+**Bu sonuç ne içerir:** kamera pozlaması + aktarım + yakalama + çizim + ekran gecikmesi. Ses yolunda ekran yok; bu yüzden sonuç kamera gecikmesinin **üst sınırıdır**. Ekran gecikmesi ekranın yenileme hızına bağlı olduğu için tabloda "Ekran Hz" sütunu var.
+
+**Neden iki ayrı döngü:** Kamera kareleri ayrı bir thread'de okunur, sayaç ise çizim döngüsünün hızında güncellenir. Tek döngü olsaydı sayaç kamera hızında (30 fps'te ~33 ms adımlarla) değişirdi ve ölçüm o kadar kaba kalırdı.
+
+**Neden `timeBeginPeriod(1)`:** Windows'un varsayılan zamanlayıcı çözünürlüğü ~15,6 ms; `cv2.waitKey(1)` bu yüzden ~16 ms bekleyebilir ve sayaç kabalaşır. Araç çalıştığı sürece `winmm.timeBeginPeriod(1)` ister, çıkışta `timeEndPeriod(1)` ile geri verir. Windows 11, penceresi simge durumundaki veya görünmeyen süreçlerin bu isteğini yok sayabilir; ölçüm boyunca pencere önde ve görünür olmalı.
+
+**Beklenen çıktı (biçim):**
+```
+OpenCV 5.0.0, backend DSHOW, 640x480 @ 30.00 fps (read back)
+Primary display refresh rate: … Hz
+Timer resolution: timeBeginPeriod(1) -> OK
+...
+Draw loop (counter update interval)
+  intervals …, rate … Hz, mean … ms, p95 … ms, max … ms
+Camera frames (arrival interval in the reader thread)
+  intervals …, rate … fps, mean … ms, p95 … ms, max … ms, failed reads 0
+Display frame time: … ms (… Hz). A draw-loop p95 above this means the counter skipped display frames.
+```
+Çizim döngüsünün ortalama ve p95 değerlerini de tabloya yaz. p95, ekranın bir kare süresinden (60 Hz'de 16,7 ms) küçükse sayaç her ekran yenilemesinde güncelleniyor demektir.
+
+**Ekran Hz:** Araç birincil ekranın yenileme hızını yazar. "unknown" derse: Ayarlar → Sistem → Ekran → Gelişmiş ekran → "Yenileme hızı seçin".
+
+**Sorun varsa:**
+- Fotoğrafta sayılar bulanık: telefonun pozlaması uzun. Parlaklığı artır, telefonda "spor" veya pro modda kısa enstantane (1/250 s veya daha kısa) seç. Okunamayan fotoğrafı atla, tahmin etme.
+- `timeBeginPeriod(1) -> error …`: çizim döngüsü istatistiğine bak; p95 ~16 ms civarındaysa zamanlayıcı ayarı tutmamıştır, "Not" sütununa yaz.
+- Çizim döngüsü p95'i ekran kare süresinden çok büyük: CPU güç modu veya arka planda yük; koşulları (Bölüm 1) kontrol et.
+
+---
+
+## 4. Ses
+
+### 4.1 Host API'ler ve cihazlar
+
+```powershell
+python -m sounddevice
+python tools\audio_probe.py --list
+```
+
+**Neden:** PortAudio aynı fiziksel cihazı her host API'de (MME, Windows DirectSound, Windows WASAPI, Windows WDM-KS) ayrı numarayla gösterir. Hedefimiz WASAPI. `--list` yalnızca WASAPI cihazlarını, kanal sayılarını ve varsayılan örnekleme hızlarını gösterir.
+
+**Beklenen:** `Windows WASAPI devices:` altında hoparlör (`out=2`) ve mikrofon (`in=…`) satırları ve `default rate=… Hz`.
+
+**Sorun varsa:** `Host API 'Windows WASAPI' not found`: sounddevice'ın kendi PortAudio'su yerine başka bir sürüm yüklenmiş olabilir; `python -m sounddevice` çıktısını kaydet.
+
+### 4.2 Varsayılan biçim ve exclusive izni
+
+```powershell
+mmsys.cpl
+```
+
+- **Kayıttan yürütme** sekmesi → Hoparlörler → Özellikler → **Gelişmiş**:
+  - **Varsayılan biçim** (ör. "24 bit, 48000 Hz"): bunu olcumler.md "Sistem" tablosuna yaz. Karar 9: örnekleme hızımız bu; araç da hızı buradan okur. WASAPI shared modda Windows'un ses motoru bu hızda çalışır; farklı hızda açılan stream ya açılmaz ya da arada yeniden örnekleme olur.
+  - **"Uygulamaların bu aygıtın denetimini tek başına almasına izin ver"**: exclusive mod ölçümü için **açık**. Kapalıysa exclusive satırları `FAILED` olur; araç çökmez, hatayı yazar.
+- **Kayıt** sekmesi → Mikrofon → Özellikler → Gelişmiş: aynı iki ayar. **Mikrofonun varsayılan biçimindeki örnekleme hızı hoparlörünkiyle aynı olmalı** (ör. ikisi de 48000 Hz). Loopback testi tek bir çift yönlü stream kullanır ve iki cihaz aynı hızda çalışmak zorunda; araç hızlar farklıysa uyarı yazar.
+
+### 4.3 Ses iyileştirmelerini kapat (iki cihazda da)
+
+Ölçümden önce hem hoparlörde hem mikrofonda Windows ses iyileştirmeleri kapatılır. Neden: iyileştirmeler (eşitleyici, "ses dengeleme", Dell'de Waves MaxxAudio; mikrofonda gürültü bastırma ve yankı engelleme) sinyal yoluna işlem ve gecikme ekler; mikrofondaki yankı engelleme hoparlörden gelen tıkı **bastırabilir**.
+
+- Ayarlar → Sistem → Ses → Hoparlörler → **Ses geliştirmeleri: Kapalı** (Windows 11'de "Ses iyileştirmeleri" veya "Gelişmiş ses" olarak da görünebilir).
+- Ayarlar → Sistem → Ses → Mikrofon → **Ses geliştirmeleri: Kapalı**.
+- `mmsys.cpl` → her iki cihazın Özellikler → **Geliştirmeler** sekmesi varsa "Tüm geliştirmeleri devre dışı bırak". Sekme yoksa Ayarlar'daki anahtar yeterli.
+- Dell'in kendi ses uygulaması (ör. Waves MaxxAudio veya Dell Audio) kuruluysa onda da efektleri kapat.
+
+olcumler.md "Ölçüm koşulları" tablosuna "kapalı (hoparlör + mikrofon)" yaz.
+
+**Sorun varsa:** Bazı sürücüler "Ses geliştirmeleri" anahtarını göstermez veya "Aygıt varsayılan efektleri" diye adlandırır; hangisini kapattığını "Not" olarak yaz.
+
+### 4.4 Ses sondası (`tools/audio_probe.py`)
+
+**Loopback yöntemi (ana): dahili hoparlör + dahili mikrofon.** Ses seviyesini orta (~%50) ayarla, odayı sessiz tut, laptopun önünde ses kaynağı olmasın.
+
+```powershell
+python tools\audio_probe.py
+```
+
+Her mod (shared, exclusive) ve blok (128, 256, 512) için iki test yapılır; toplam birkaç dakika sürer:
+
+1. **latency:** Yalnız çıkış stream'i 10 s sessizlik çalar. `stream.latency` (PortAudio'nun bildirdiği çıkış gecikmesi) ve underflow sayısı yazılır.
+2. **loopback:** Çift yönlü stream 10 kısa tık çalar (5 ms'lik pencerelenmiş chirp, −12 dBFS tepe) ve aynı callback'te mikrofonu kaydeder. Her tıkın kayıttaki yeri **çapraz korelasyonla** bulunur. Çıkıştaki örnek indeksi ile kayıttaki örnek indeksinin farkı **gidiş-dönüş gecikmesidir** (çıkış + giriş). Çıkış gecikmesi tek başına bu yöntemle ayrılamaz; sonuç karşılaştırma için bir üst sınırdır.
+
+**Güvenilirlik değeri (peak/noise):** Her tık için korelasyon tepesinin, tepe çevresi (±2 ms) dışındaki korelasyon değerlerinin RMS'ine oranı, dB olarak. Tık hiç yokken (yalnız gürültü) bu oran 0,5 s'lik arama penceresinde ~12–13 dB çıkıyor (sentetik testle ölçüldü); **18 dB'nin altındaki tıklar "unreliable" işaretlenir ve ortalamaya katılmaz.** Bu eşik sezgisel; ilk gerçek ölçümlerden sonra gözden geçirilecek.
+
+Tek bir kombinasyonu tekrar ölçmek için: `python tools\audio_probe.py --test loopback --modes shared --blocks 256`. Tüm seçenekler: `--help`.
+
+**Beklenen çıktı (biçim):**
+```
+sounddevice …, PortAudio …
+Output [..] Hoparlörler (…), default rate 48000 Hz
+Input  [..] Mikrofon (…), default rate 48000 Hz
+Sample rate 48000 Hz, suggested latency 'low'
+
+[latency ] shared    block 128 (2.67 ms): stream.latency … ms, underflows … in … callbacks (10 s)
+[loopback] shared    block 128 (2.67 ms): stream.latency in/out … / … ms, underflow …, overflow …
+           click  1:    … ms   peak/noise  … dB
+           ...
+           reliable …/10: mean … ms, min …, max …, std …, lowest peak/noise … dB
+...
+Rows for docs/olcumler.md:
+| shared | 48000 | 128 | … | … / 10 s | … (…-…) | …/10, min … dB | |
+```
+Son bölümdeki satırları olcumler.md'deki ses tablosuna yapıştır.
+
+**Çıktıyı okurken:**
+- Aynı mod ve blokta tıklar arasındaki yayılma (min–maks, std) birkaç ms'den büyükse ölçüm kararsız; bir kez daha çalıştır.
+- Underflow sayısı 0 değilse o blok boyutunda çıtırtı riski var. Tekrarla; sürüyorsa LatencyMon (Bölüm 5).
+- `peak/noise` değerleri hep 18 dB civarında veya altındaysa tık mikrofona zayıf ulaşıyor.
+
+**Sorun varsa:**
+- `[… ] exclusive …: FAILED: …`: 4.2'deki exclusive izni kapalı veya cihaz exclusive modda bu biçimi desteklemiyor. Hata metnini "Not" sütununa yaz.
+- Loopback `FAILED` ve mesajda örnekleme hızı geçiyor: hoparlör ve mikrofonun varsayılan biçimleri farklı (4.2).
+- Tıklar "unreliable": ses seviyesini artır (tık −12 dBFS'te; `--click-level` en fazla −6 dBFS), ses iyileştirmelerinin ikisinde de kapalı olduğunu kontrol et (4.3), odadaki gürültüyü azalt. Hâlâ tutarsızsa **yedek yönteme** geç.
+- Mikrofon çok kanallıysa (dizi mikrofon) ve tık tespit edilmiyorsa `--input-channel 1` dene.
+
+### 4.5 Yedek loopback yöntemi: kablo (TRRS ayırıcı)
+
+Hoparlör + mikrofon ile tık tespiti tutarsız çıkarsa (çok sayıda "unreliable", büyük yayılma) bu yönteme geçilir. G15'te tek 3,5 mm kombo jak var; bu yüzden bir **TRRS ayırıcı** (tek erkek TRRS → dişi kulaklık + dişi mikrofon) ve bir **3,5 mm erkek-erkek kablo** gerekir.
+
+1. Ayırıcıyı laptopun kombo jakına tak. Dell bir "hangi cihazı taktınız?" penceresi açarsa "Kulaklık seti (headset)" seç.
+2. Kabloyla ayırıcının kulaklık çıkışını ayırıcının mikrofon girişine bağla.
+3. Windows'ta çıkış artık kulaklık, giriş harici mikrofon olur: `python tools\audio_probe.py --list` ile yeni WASAPI cihaz numaralarını bul, `--output-device` ve `--input-device` ile ver.
+4. **Çıkış sesini düşük tut (%10–20).** Kulaklık çıkışı mikrofon girişine göre çok güçlü; yüksek seviye girişi kırpar. Bu cihazlarda da ses iyileştirmelerini kapat (4.3).
+5. Aynı ölçümleri yap; olcumler.md "Ölçüm koşulları"nda loopback yöntemini "kablo" olarak yaz.
+
+Kabloda akustik yol olmadığı için gidiş-dönüş yalnızca elektronik + yazılım gecikmesidir; iki yöntemin sonucu birebir karşılaştırılmaz, yöntem her satırda belli olmalı.
+
+---
+
+## 5. Çıtırtı görülürse: LatencyMon
+
+Ses testinde underflow sayılıyorsa veya çıtırtı duyuluyorsa **LatencyMon** (Resplendence, ücretsiz) ile sürücü kaynaklı DPC/ISR gecikmesi kontrol edilir.
+
+1. LatencyMon'u yönetici olarak aç, "Start" (yeşil üçgen).
+2. Aynı anda `python tools\audio_probe.py --test latency --modes shared --blocks 256 --duration 120` çalıştır.
+3. 2–5 dakika sonra durdur. "Main" sekmesindeki sonuç (yeşil/kırmızı) ve "Drivers" sekmesinde en yüksek DPC/ISR süresine sahip sürücüyü olcumler.md "LatencyMon" tablosuna yaz.
+
+**Neden:** Windows laptoplarda GPU, Wi-Fi veya ACPI sürücülerinin uzun DPC/ISR süreleri, bizim kodumuz ne kadar iyi olursa olsun ses kesintisi yapar. LatencyMon sorunun bizde mi sistemde mi olduğunu ayırır.
+
+---
+
+## 6. Kayıt ve sonraki adım
+
+- Araçların yazdırdığı satırları [olcumler.md](olcumler.md)'deki tablolara yapıştır; boş kalan sütunları (Işık, Not) elle doldur. Ölçülmemiş hücre boş kalır.
+- Hepsi bitince olcumler.md'deki "Faz 0 özeti"ni doldur. Bu rakamlarla blok boyutu, örnekleme hızı, WASAPI modu ve kamera backend'i kesinleşecek.

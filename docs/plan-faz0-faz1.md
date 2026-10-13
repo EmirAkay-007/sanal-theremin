@@ -115,7 +115,7 @@ ffmpeg -hide_banner -f dshow -list_options true -i video="<kamera adı>"
 ```
 **Neden:** Windows'ta `v4l2-ctl`'in karşılığı yok; ffmpeg, **DirectShow** sürücüsünün sunduğu her `vcodec=mjpeg` / `pixel_format=yuyv422` × çözünürlük × fps kombinasyonunu listeler. Aradığımız: MJPG 640×480 veya 1280×720'de 60 fps var mı? Sıkıştırmasız format (YUY2/NV12) USB bant genişliği yüzünden yüksek çözünürlükte genelde düşük fps verir; MJPG bu yüzden önerilir.
 
-**MSMF tarafı:** Media Foundation için hazır bir listeleme komutu yok. Bu yüzden **kamera sondası** aracı (`tools/camera_probe.py`, sonraki adımda yazılacak), OpenCV'de hem `CAP_DSHOW` hem `CAP_MSMF` ile şunları dener ve yazar:
+**MSMF tarafı:** Media Foundation için hazır bir listeleme komutu yok. Bu yüzden **kamera sondası** aracı (`tools/camera_probe.py`; çalıştırma: [faz0.md](faz0.md)), OpenCV'de hem `CAP_DSHOW` hem `CAP_MSMF` ile şunları dener ve yazar:
 - istenen MJPG + çözünürlük + fps ayarının **gerçekte** kabul edilip edilmediği (`get` ile geri okunur),
 - kameranın açılma süresi,
 - 300 karede ölçülen gerçek fps ve kare aralıklarının dağılımı,
@@ -127,7 +127,7 @@ ffmpeg -hide_banner -f dshow -list_options true -i video="<kamera adı>"
 
 ### Adım 5 — Kamera gecikmesi (cam-to-screen)
 
-Yöntem (karar 4; araç `tools/cam_latency.py`, sonraki adımda yazılacak): Ekranda milisaniyelik bir sayaç göster, kamerayı ekrana çevir, kameranın yakaladığı kareyi sayacın yanında göster. Telefonla bu ekranın fotoğrafını çek: canlı sayaç − karedeki sayaç = kamera + işleme + ekran gecikmesi. 10–20 örneğin ortalaması alınır; DSHOW ve MSMF için ayrı.
+Yöntem (karar 4; araç `tools/cam_latency.py`; çalıştırma: [faz0.md](faz0.md)): Ekranda milisaniyelik bir sayaç göster, kamerayı ekrana çevir, kameranın yakaladığı kareyi sayacın yanında göster. Telefonla bu ekranın fotoğrafını çek: canlı sayaç − karedeki sayaç = kamera + işleme + ekran gecikmesi. 10–20 örneğin ortalaması alınır; DSHOW ve MSMF için ayrı.
 **Neden:** Bütçedeki en büyük kalem (40–100 ms, tahmin) kamera; tahmin yerine rakam gerekiyor.
 
 ### Adım 6 — Ses yolu: ne çalışıyor, hangi ayarlarla?
@@ -149,7 +149,7 @@ mmsys.cpl
 
 ### Adım 7 — Ses gecikmesi ve kesinti testi
 
-1. **Raporlanan gecikme:** (`tools/audio_probe.py`, sonraki adımda yazılacak) WASAPI shared ve exclusive (`sd.WasapiSettings(exclusive=True)`), blok 128/256/512 için stream açılıp `stream.latency` yazdırılır.
+1. **Raporlanan gecikme:** (`tools/audio_probe.py`; çalıştırma: [faz0.md](faz0.md)) WASAPI shared ve exclusive (`sd.WasapiSettings(exclusive=True)`), blok 128/256/512 için stream açılıp `stream.latency` yazdırılır.
 2. **Ölçülen gecikme (loopback):** Hoparlörden bir tık çalınır, dahili mikrofonla aynı anda kaydedilir; çalma ile kayıttaki tık arasındaki fark = çıkış + giriş gecikmesi. Bu bir **üst sınırdır** (giriş de dahil).
 3. **Kesinti (underrun):** Callback'in `status.output_underflow` bayrağı sayılır. Ayrıca **LatencyMon** (Resplendence, ücretsiz) birkaç dakika çalıştırılır. **Neden:** Windows laptoplarda sürücülerin (GPU, Wi-Fi, ACPI) uzun DPC/ISR süreleri, bizim kodumuz ne kadar iyi olursa olsun ses çıtırtısı yapar. LatencyMon hangi sürücünün sorumlu olduğunu gösterir; sorunun bizde mi sistemde mi olduğunu ayırır.
 

@@ -6,7 +6,7 @@ Guidance for Claude (and other contributors) working in this repository.
 
 Sanal Theremin: a local, webcam-based theremin. Right hand = continuous pitch,
 left hand = volume. Owner: Emir. Current state: **Phase 0** (environment and
-measurements); no application code yet.
+measurements); measurement tools are in `tools/`, no application code yet.
 
 ## Read first
 
@@ -31,11 +31,16 @@ scripts/
   setup_venv.ps1        Windows setup (main platform), ASCII only
   setup_venv.sh         Ubuntu setup (secondary)
   check_env.py          Python version, sys.path isolation, single OpenCV package
-docs/                   design documents (Turkish)
+tools/                  standalone measurement scripts (one file each, argparse,
+                        no imports from src/theremin); run guide: docs/faz0.md
+  camera_probe.py       camera format/fps/buffer readback, open time, frame intervals
+  cam_latency.py        ms counter next to the camera frame (cam-to-screen latency)
+  audio_probe.py        WASAPI latency, underflows, loopback click round trip
+tests/                  unittest, hardware-free (python -m unittest discover -s tests)
+docs/                   design documents (Turkish); faz0.md = Phase 0 run guide
 ```
 
-Planned (not created yet): `src/theremin/` (application), `tools/`
-(standalone measurement scripts, no imports from `src/theremin`), `tests/`,
+Planned (not created yet): `src/theremin/` (application),
 `models/` (`*.task` files, git-ignored), `data/` (git-ignored).
 
 ## Setup and run
@@ -47,6 +52,7 @@ py -0p                                                   # list installed Python
 powershell -ExecutionPolicy Bypass -File scripts\setup_venv.ps1
 .\.venv\Scripts\Activate.ps1
 python scripts\check_env.py
+python -m unittest discover -s tests -v
 ```
 
 Ubuntu 24.04:
