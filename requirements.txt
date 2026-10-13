@@ -1,0 +1,13 @@
+# Direct dependencies only, with lower bounds.
+# Exact versions live in the per-platform lock files:
+#   requirements-windows.lock  (main platform)
+#   requirements-linux.lock    (Ubuntu comparison, Phase 3)
+#
+# OpenCV is intentionally NOT listed: mediapipe depends on
+# opencv-contrib-python. Adding opencv-python as well would install two
+# packages that both provide the cv2 module. scripts/check_env.py fails
+# if more than one OpenCV package is installed.
+
+mediapipe>=1.1.0
+numpy>=1.26
+sounddevice>=0.5

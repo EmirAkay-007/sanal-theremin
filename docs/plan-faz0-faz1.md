@@ -1,0 +1,347 @@
+# Faz 0 ve Faz 1 Planı
+
+> Kaynak: [arge.md](arge.md). Kod yok; yalnızca plan, yapı ve veri akışı.
+> Ana geliştirme ortamı Windows 11 (PowerShell, WASAPI, DSHOW/MSMF); Ubuntu 24.04 Faz 3'te karşılaştırma için (Ek A).
+> "(Tahmin)" ile işaretli rakamlar ölçülmemiştir; Faz 0'da doğrulanacak.
+> 2026-10-13: Emir'in kararları ve beş düzeltmesi işlendi. Karar kaydı: [kararlar.md](kararlar.md). Ölçümler: [olcumler.md](olcumler.md).
+
+---
+
+## 1. Mimarinin özeti ve itirazlar
+
+### Özet (kendi cümlelerimle)
+
+1. **İki hızlı boru hattı.** Görüntü tarafı (kamera → MediaPipe → özellik → One Euro → eşleme) ~30–60 Hz'de bir "hedef perde / hedef ses" üretir. Ses tarafı 48 kHz'de bu hedefe örnek bazında yumuşakça yaklaşır. İkisi arasındaki tek bağ, paylaşılan küçük bir durum nesnesidir.
+2. **Ses callback'i dokunulmazdır.** Callback hiçbir şey beklemez; yalnızca en son hedefi okur, bir blok ses üretir ve çıkar.
+3. **Perde müzikal uzayda düşünülür.** Kontrol sinyali `u ∈ [0,1]`, frekansa üstel eşlenir (`f = f_min · 2^(oktav·u)`). Böylece eşit el hareketi = eşit aralık. Yumuşatma da log-frekans uzayında yapılır.
+4. **Gürültü iki kademede bastırılır.** One Euro, kontrol sinyalindeki titremeyi hıza göre uyarlamalı süzer; ses motorundaki glide, 30 Hz'lik basamakları sürekli bir eğriye çevirir.
+5. **Her katman tek başına çalışabilir.** `AudioEngine` arayüzü sayesinde ses motoru fareyle sürülebilir, takip sessiz çalışabilir, motor değiştirilebilir.
+6. **Hatalara karşı müzikal davranış.** El kısa süre kaybolursa ses tutulur, uzun sürerse yumuşakça söner.
+7. **Son aşamada güvenlik limiteri.** Çıkış her koşulda sabit −6 dBFS tavanla sınırlanır (Düzeltme 5).
+
+### Zayıf gördüğüm / itiraz ettiğim noktalar
+
+**a) Perde çözünürlüğü, titreme hedefiyle çelişebilir (en büyük risk).**
+5 oktav = 6000 cent. 640 px genişlikte kontrol bölgesi ~400 px olursa **1 piksel ≈ 15 cent** eder. Sabit eldeki landmark gürültüsü 0,5–2 px civarındaysa (tahmin, Faz 2'de ölçülecek) ham titreme 8–30 cent olur; hedef 5–10 cent. Bu farkı yalnızca filtreyle kapatmak gecikmeyi artırır. Seçenekler: daha az oktav (3 oktav ≈ 9 cent/px), daha yüksek çözünürlük, avuç merkezi gibi birçok noktanın ortalaması.
+- **Karar (12):** Varsayılan 3 oktav (≈ 9 cent/px), ayarlanabilir.
+- **Düzeltme 3:** Ortalamanın gürültüyü ~√n azaltacağı varsayımı iyimser; aynı elin landmark hataları birbirinden bağımsız değil. Gerçek kazanç Faz 2'de ölçülür (Bölüm 5).
+
+**b) One Euro, elden gelen vibratoyu öldürebilir.**
+Dosya "vibrato tamamen elden gelir" diyor. Vibrato 5–7 Hz'lik periyodik bir harekettir. `min_cutoff` ~1 Hz civarında seçilirse, düşük genlikli vibrato "yavaş hareket" sayılıp bastırılır (1 Hz kesimin zaman sabiti ≈ 160 ms). `beta` ile kesim yükselse de küçük genlikli vibratoda yükselmeyebilir. Faz 4'te ayar yapılırken "sabit el titremesi" ile "kasıtlı 6 Hz vibrato"yu ayrı test senaryoları olarak ölçmek gerek. Faz 1'e etkisi: ses motorunun glide'ı da bu frekansları süzmemeli. Glide/vibrato takası sayısal olarak Bölüm 3.4'te (Düzeltme 2); τ varsayılanı 15 ms (karar 11).
+
+**c) Gecikme bütçesinde çift yumuşatma yok.**
+Tablo One Euro + glide'ın efektif gecikmesini "<1 ms" sayıyor; aslında 30 Hz basamakları kapatacak bir glide kendi başına ~1 kare (≈ 33 ms) ekler, One Euro yavaş harekette daha fazlasını. Bütçeye "yumuşatma gecikmesi ≈ τ" satırı eklendi ([arge.md](arge.md) Bölüm 6; Düzeltme 2) ve Faz 1'de τ ayarlanabilir parametre.
+
+**d) "Paylaşılan durum"un mekanizması tanımsız.**
+Kilit yasak, peki nasıl? Çözüm: hedefler tek bir değişmez tuple olarak tutulur, üretici yeni tuple'ı atar, callback referansı tek seferde okur (Bölüm 3.2). CPython'da referans ataması atomiktir; alanlar birbirinden kopmaz (yarım güncellenmiş durum okunmaz). Ayrıca tuple'a zaman damgası konursa "veri bayat mı" sorusu da çözülür.
+
+**e) El kaybı mantığı callback'te değil kontrol tarafında olmalı; geri dönüşte "kayma" sorunu var.**
+El 1 saniye sonra başka bir konumda geri gelirse glide eski perdeden yeniye duyulur bir "uuuuv" kaydırması üretir. Kural: genlik ~0 iken perde hedefe **atlar** (glide'sız), sonra ses açılır.
+
+**f) sounddevice + NumPy'de "örnek bazında" kelimesi dikkat ister.**
+Örnek başına Python döngüsü 48 kHz'de yetişmez. Her şey blok boyutunda vektörel yapılmalı. Bu, gerçek bir örnek-bazlı tek kutuplu (IIR) filtrenin NumPy'de doğrudan yazılamaması demek (geri beslemeli). Çözüm Bölüm 3.4'te: hedef blok boyunca sabit olduğu için filtrenin kapalı formu (Düzeltme 1).
+
+**g) Faz 1'de fare, kameradan çok daha "temiz" bir kaynak.**
+Fare 125–1000 Hz'de ve gürültüsüz gelir; kamera 30 Hz ve gürültülü gelecek. Fareyle tıksız çalışan motor, 30 Hz basamaklarla cızırdayabilir. Faz 1'de bir **kamera simülasyon modu** (30 Hz örnekle-tut + ayarlanabilir gürültü + yapay vibrato + el kaybı/dönüş) olacak (karar 16; Bölüm 3.6); motorun gerçek koşulda da temiz olduğu Faz 3'ten önce görülür.
+
+**h) Küçük notlar.**
+- MediaPipe bağımlılıkları: mediapipe 1.1.0'ın Windows (`win_amd64`) ve Linux wheel'leri `opencv-contrib-python` istiyor (2026-10-13, wheel metadata'sından kontrol edildi). Bu yüzden `requirements.txt`'de ayrıca OpenCV yok; iki ayrı OpenCV paketi aynı venv'de `cv2` için çakışır ve kurulum betikleri bu durumda hata koduyla çıkar.
+- Ekranın yarısına göre el ataması, eller orta çizgiyi geçince bozulur; "son bilinen konuma en yakın el" ile takip etmek daha sağlam olabilir (Faz 3 konusu).
+
+---
+
+## 2. Faz 0 — Ortam + ölçüm (adım adım, Windows 11)
+
+Ana geliştirme Windows 11 + PowerShell + VS Code üzerinde. Ubuntu 24.04 Faz 3'te karşılaştırma için test edilecek; Linux komutları en altta **Ek A**'da.
+
+Hedef çıktı: kameranın gerçek format/fps listesi (DSHOW ve MSMF ayrı ayrı), ölçülmüş fps ve cam-to-screen gecikmesi, ses yolunun raporlanan ve ölçülen gecikmesi, temiz bir venv. Sonuçlar repodaki `docs/olcumler.md`'ye yazılır.
+
+### Adım 0 — Hangi Python çalışıyor?
+
+```powershell
+py -0p
+where.exe python
+```
+- `py -0p`: python.org kurulumuyla gelen **Python Launcher**, kurulu tüm sürümleri listeler. Venv'i hangi sürümden kuracağımızı açıkça seçmek için.
+- `where.exe python`: `python` komutunun nereye gittiğini gösterir. İlk satır `...\WindowsApps\python.exe` ise bu Microsoft Store'un **yönlendirme taslağıdır** (gerçek Python değil); karışıklık çıkarmaması için Ayarlar → Uygulamalar → Gelişmiş uygulama ayarları → Uygulama yürütme takma adları'ndan `python.exe`/`python3.exe` kapatılır.
+- Gereken sürüm **Python 3.12** (karar 2); listede yoksa python.org'dan kurulur. MediaPipe 1.1.0'ın Windows wheel'i `py3-none-win_amd64`, yani 3.12'de kurulur.
+
+### Adım 1 — PowerShell'in venv betiğini çalıştırmasına izin ver
+
+```powershell
+Get-ExecutionPolicy -List
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+**Neden:** Venv'i etkinleştiren `Activate.ps1` bir PowerShell betiğidir; Windows'un varsayılan politikası (`Restricted`) yerel betikleri çalıştırmaz. `RemoteSigned` yalnızca **senin kullanıcın** için yerel betiklere izin verir, internetten inen imzasızları yine engeller. İlk komut mevcut durumu gösterir; zaten izin varsa ikincisi gerekmez.
+
+### Adım 2 — venv (`scripts/setup_venv.ps1`)
+
+```powershell
+cd C:\dev\sanal-theremin          # repo klonu
+powershell -ExecutionPolicy Bypass -File scripts\setup_venv.ps1
+.\.venv\Scripts\Activate.ps1
+(Get-Command python).Source
+```
+
+Betik sırasıyla şunları yapar:
+1. `py -3.12 -m venv .venv`: sürümü açıkça seçip proje klasöründe izole bir ortam kurar. `.venv` adı VS Code'un otomatik bulması için (ve `.gitignore`'da). `.venv` zaten varsa yeniden kullanır.
+2. `python -m pip install --upgrade pip`: Windows'ta çalışan `pip.exe` kendini üzerine yazamaz; modül olarak çağırmak bu sorunu atlar.
+3. Bağımlılıklar: `requirements-windows.lock` varsa kesin sürümler ondan kurulur. Yoksa `requirements.txt`'den (mediapipe, numpy, sounddevice; alt sınırlı) kurulur ve `pip freeze` çıktısı `requirements-windows.lock`'a yazılır. **Neden:** "sürüm sabitlenir" kuralı; çalışan kombinasyon kayıt altına alınır. İlk kurulumdan sonra bu dosyayı Emir commit'ler.
+4. `pip show mediapipe` çıktısındaki `Requires` satırını gösterir: OpenCV mediapipe'tan (`opencv-contrib-python`) gelir, ayrıca `opencv-python` kurulmaz (ikisi aynı `cv2` modülünü yazar ve bozuşur).
+5. `scripts\check_env.py`: Python 3.12 ve venv içinde mi; `sys.path`'te venv ve temel Python kurulumu dışında yol var mı (`sys.path[0]` muaf: betiğin dizini, `-c` ile boş string); birden fazla OpenCV paketi kurulu mu. Herhangi biri bozuksa betik hata koduyla çıkar.
+
+- Betik venv'in `python.exe`'sini doğrudan çağırır, yani kendisi `Activate.ps1`'e ihtiyaç duymaz. `-ExecutionPolicy Bypass` yalnızca bu tek çalıştırma için geçerlidir.
+- `(Get-Command python).Source`: aktivasyonun gerçekten çalıştığının kanıtı; `...\.venv\...` göstermeli.
+- `sounddevice`'ın Windows wheel'i PortAudio'yu **içinde getirir**; ayrıca sistem kütüphanesi kurmak gerekmez (Linux'ta gerekir, Ek A).
+- `setup_venv.ps1` yalnızca ASCII karakter içerir: Windows PowerShell 5.1, BOM'suz UTF-8 dosyayı sistem kod sayfasıyla okur ve Türkçe karakterleri bozar.
+
+### Adım 3 — Ölçümden önce ortamı sabitle
+
+- **Güç:** Laptop prize takılı, Windows güç modu "En iyi performans". **Neden:** i7-13650HX'te P- ve E-çekirdekler var; güç tasarrufunda iş parçacıkları E-çekirdeklere itilir ve saat düşer. Bu hem kamera fps'ini hem ses callback süresini değiştirir; ölçümler karşılaştırılamaz olur.
+- **Kamera izni:** Ayarlar → Gizlilik ve güvenlik → Kamera → "Masaüstü uygulamalarının kameraya erişmesine izin ver" açık. Kapalıysa OpenCV hata vermeden siyah kare/boş görüntü döndürebilir.
+- **Bluetooth kulaklık yok:** Tek başına 100–200 ms ekler (tahmin); ölçümler kablolu kulaklık veya dahili hoparlörle.
+
+### Adım 4 — Kamera: ne destekliyor?
+
+```powershell
+Get-PnpDevice -Class Camera,Image -PresentOnly
+```
+**Neden:** Sistemdeki kameraları ve tam adlarını listeler. Dell G15'te Windows Hello IR kamerası varsa ayrı görünür; ffmpeg ve OpenCV'de doğru cihazı seçmek için ad gerekiyor.
+
+```powershell
+winget install Gyan.FFmpeg      # bir kez
+ffmpeg -hide_banner -f dshow -list_devices true -i dummy
+ffmpeg -hide_banner -f dshow -list_options true -i video="<kamera adı>"
+```
+**Neden:** Windows'ta `v4l2-ctl`'in karşılığı yok; ffmpeg, **DirectShow** sürücüsünün sunduğu her `vcodec=mjpeg` / `pixel_format=yuyv422` × çözünürlük × fps kombinasyonunu listeler. Aradığımız: MJPG 640×480 veya 1280×720'de 60 fps var mı? Sıkıştırmasız format (YUY2/NV12) USB bant genişliği yüzünden yüksek çözünürlükte genelde düşük fps verir; MJPG bu yüzden önerilir.
+
+**MSMF tarafı:** Media Foundation için hazır bir listeleme komutu yok. Bu yüzden **kamera sondası** aracı (`tools/camera_probe.py`, sonraki adımda yazılacak), OpenCV'de hem `CAP_DSHOW` hem `CAP_MSMF` ile şunları dener ve yazar:
+- istenen MJPG + çözünürlük + fps ayarının **gerçekte** kabul edilip edilmediği (`get` ile geri okunur),
+- kameranın açılma süresi,
+- 300 karede ölçülen gerçek fps ve kare aralıklarının dağılımı,
+- `CAP_PROP_BUFFERSIZE=1` ayarının etkisi.
+
+**Neden iki backend:** DSHOW'da MJPG seçimi genelde çalışır ama eski bir API; MSMF Windows'un güncel yolu ama bazı kameralarda açılışı yavaş, formatı kendi seçebiliyor ve tampon ayarını yok sayabiliyor (bunlar bilinen şikâyetler, bizim kamerada ölçülecek). Hangisi daha az gecikme veriyorsa o seçilir.
+
+**Karanlıkta fps düşmesi:** Otomatik pozlama loş ışıkta fps'i düşürebilir. DSHOW ile `cap.set(cv2.CAP_PROP_SETTINGS, 1)` sürücünün kendi ayar penceresini açar; pozlama/"düşük ışık telafisi" oradan kapatılabilir. Ölçüm iyi ve loş ışıkta tekrarlanır.
+
+### Adım 5 — Kamera gecikmesi (cam-to-screen)
+
+Yöntem (karar 4; araç `tools/cam_latency.py`, sonraki adımda yazılacak): Ekranda milisaniyelik bir sayaç göster, kamerayı ekrana çevir, kameranın yakaladığı kareyi sayacın yanında göster. Telefonla bu ekranın fotoğrafını çek: canlı sayaç − karedeki sayaç = kamera + işleme + ekran gecikmesi. 10–20 örneğin ortalaması alınır; DSHOW ve MSMF için ayrı.
+**Neden:** Bütçedeki en büyük kalem (40–100 ms, tahmin) kamera; tahmin yerine rakam gerekiyor.
+
+### Adım 6 — Ses yolu: ne çalışıyor, hangi ayarlarla?
+
+```powershell
+python -m sounddevice
+```
+**Neden:** PortAudio'nun gördüğü cihazları **host API'leriyle** listeler. Windows'ta dört tane görürsün: MME ve DirectSound (eski, yüksek gecikme), **WASAPI** (güncel, hedefimiz) ve WDM-KS (çekirdek akışı, en düşük ama kırılgan). Aynı fiziksel hoparlör her API'de ayrı numarayla görünür; WASAPI olanın numarası not edilir.
+
+```powershell
+mmsys.cpl
+```
+**Neden:** Klasik Ses paneli. Hoparlör → Özellikler → Gelişmiş sekmesinde:
+- **Varsayılan biçim** (ör. 24 bit, 48000 Hz): WASAPI *shared* modda Windows'un ses motoru bu hızda çalışır. **Karar (9):** örnekleme hızımız bu biçimle aynı; stream hızı bununla eşleşmeli, yoksa arada yeniden örnekleme (resampling) olur.
+- **"Uygulamaların bu aygıtın denetimini tek başına almasına izin ver"**: WASAPI *exclusive* mod için açık olmalı.
+- **Geliştirmeler** sekmesi (Dell'de genelde Waves MaxxAudio): ses iyileştirmeleri ek işlem ve gecikme katabilir; ölçümde kapalı/açık karşılaştırılır.
+
+**Shared vs exclusive (ölçümle karar verilecek):** Shared modda Windows tüm uygulamaların sesini karıştırır; periyot tipik olarak ~10 ms'dir (tahmin, ölçülecek). Exclusive modda uygulama cihazı doğrudan kullanır, daha küçük blok mümkündür ama o sırada başka uygulama ses çıkaramaz.
+
+### Adım 7 — Ses gecikmesi ve kesinti testi
+
+1. **Raporlanan gecikme:** (`tools/audio_probe.py`, sonraki adımda yazılacak) WASAPI shared ve exclusive (`sd.WasapiSettings(exclusive=True)`), blok 128/256/512 için stream açılıp `stream.latency` yazdırılır.
+2. **Ölçülen gecikme (loopback):** Hoparlörden bir tık çalınır, dahili mikrofonla aynı anda kaydedilir; çalma ile kayıttaki tık arasındaki fark = çıkış + giriş gecikmesi. Bu bir **üst sınırdır** (giriş de dahil).
+3. **Kesinti (underrun):** Callback'in `status.output_underflow` bayrağı sayılır. Ayrıca **LatencyMon** (Resplendence, ücretsiz) birkaç dakika çalıştırılır. **Neden:** Windows laptoplarda sürücülerin (GPU, Wi-Fi, ACPI) uzun DPC/ISR süreleri, bizim kodumuz ne kadar iyi olursa olsun ses çıtırtısı yapar. LatencyMon hangi sürücünün sorumlu olduğunu gösterir; sorunun bizde mi sistemde mi olduğunu ayırır.
+
+### Adım 8 — Kayıt
+
+Sonuçlar `docs/olcumler.md`'ye tablo olarak: kamera (backend, format, çözünürlük, vaat fps, ölçülen fps, ışık, cam-to-screen ms), ses (host API, mod, blok, raporlanan ms, ölçülen ms, underrun/dk, LatencyMon sonucu). Faz sonu özeti buradan yazılır.
+
+### Ek A — Faz 3: Ubuntu 24.04 karşılaştırması için notlar
+
+Aynı ölçümler Faz 3'te Ubuntu'da tekrarlanacak. Oradaki önemli fark ROS 2 Jazzy:
+
+- **ROS sızıntısı kontrolü (ilk adım):** `env | grep -E 'ROS|AMENT|PYTHONPATH|COLCON'` ve `grep -n 'setup.bash' ~/.bashrc`. **Neden:** venv `site-packages`'ı izole eder ama **`PYTHONPATH`'i izole etmez**; `.bashrc` ROS'un `setup.bash`'ini yüklüyorsa `/opt/ros/jazzy/lib/python3.12/site-packages` venv'in içinden de görünür ve numpy/opencv çakışır.
+- **Karar (3):** `bash scripts/setup_venv.sh` venv'in `activate` betiğine `unset PYTHONPATH` ekler (`deactivate` geri getirmez; ROS için yeni terminal açılır). `.vscode/settings.json`'da `terminal.integrated.env.linux` altında `"PYTHONPATH": null` (null değişkeni siler, boş string tanımlı bırakır). Kurulum sonunda `scripts/check_env.py`, `sys.path`'te `/opt/ros` gibi venv dışı bir yol varsa hata verir. Kesin sürümler `requirements-linux.lock`'ta (Faz 3'te üretilip commit'lenir).
+- **Sistem paketleri:** `sudo apt install python3.12-venv v4l-utils libportaudio2` (Ubuntu'da `venv` ayrı pakette; `sounddevice`'ın Linux wheel'i PortAudio'yu getirmez).
+- **Kamera:** `v4l2-ctl --list-devices`, `v4l2-ctl -d /dev/video0 --list-formats-ext`, `--list-ctrls-menus` (özellikle `exposure_dynamic_framerate`: açıksa karanlıkta fps'i kendiliğinden düşürür), gerçek fps için `--set-fmt-video=width=640,height=480,pixelformat=MJPG --set-parm=30 --stream-mmap --stream-count=300`.
+- **Ses:** `pactl info` (PipeWire çalışıyor mu), `pw-metadata -n settings` (`clock.rate`, `clock.quantum`), `pw-top` (canlı quantum ve ERR/xrun sayısı), `PIPEWIRE_LATENCY=256/48000` ile küçük quantum isteği.
+
+---
+
+## 3. Faz 1 — Ses motoru mimarisi
+
+### 3.1 Bileşenler ve thread'ler
+
+```
+ ANA THREAD (~60–1000 Hz, olay güdümlü)               SES THREAD'i (PortAudio, her N örnekte bir)
+┌────────────────────────────────────────┐            ┌──────────────────────────────────────────────┐
+│ MouseSource  (fare x,y → u_p, u_v)     │            │ callback(outdata, N, time, status)           │
+│   │  [ops.] CameraSim: 30 Hz tut +     │            │  1. hedef = shared.params   (tek okuma)      │
+│   │   gürültü + vibrato + el kaybı     │            │  2. snap_id değiştiyse log2f = hedef         │
+│   ▼                                    │            │  3. log2f ve genlik, kapalı form:            │
+│ Mapping  u_p → log2(f) (üstel)         │            │     y = hedef + (y0 − hedef)·azalma          │
+│          u_v → genlik (dB eğrisi)      │            │  4. faz akümülatörü: cumsum(f/fs) mod 1      │
+│   ▼                                    │   tuple    │  5. dalga = sin(2π·faz)  (Faz 1: sinüs)      │
+│ GateLogic  (kayıp → bekle → sön,       │─referansı─▶│  6. dalga · genlik                           │
+│            dönüşte perdeyi zıplat)     │  (atomik)  │  7. limiter: −6 dBFS tavan → outdata         │
+│   ▼                                    │            │  8. durum: faz, son değerler, snap_id        │
+│ shared.params = (log2f, amp, gate,     │            └───────────────────────┬──────────────────────┘
+│                  snap_id, t)           │                                    │ ön-ayrılmış halka tampon
+│                                        │◀── tanı: blok süresi, underrun ────┘ (callback yazar, ana okur)
+│ UI: pencere, imleç, ölçüm göstergesi   │
+└────────────────────────────────────────┘
+```
+
+Modüller (klasör yapısıyla uyumlu):
+
+| Dosya | Görev | Neden ayrı |
+|---|---|---|
+| `audio/engine.py` | `AudioEngine` arayüzü: `start, stop, set_pitch, set_volume, set_gate` | Motor değişebilsin (pyo, SC) |
+| `audio/dsp.py` | **Saf** DSP çekirdeği: `render(state, hedef, N) → (blok, yeni_state)` | Ses kartı olmadan test edilebilir, grafik çizilebilir |
+| `audio/sd_synth.py` | sounddevice stream'i, callback, paylaşılan durum | I/O ile DSP'yi ayırır |
+| `mapping.py` | u → log2(f), u → genlik | Faz 3'te el kaynağı aynı eşlemeyi kullanır |
+| `tools/mouse_theremin.py` | Fare kaynağı + kamera simülasyonu + UI | Faz 1'in çalıştırılabilir çıktısı |
+
+`set_pitch` Hz alır ama içeride `log2(f)` saklanır; yumuşatma log uzayında yapılır ki glide müzikal olarak eşit hızda olsun (A2→A3 ile A4→A5 aynı sürede).
+
+### 3.2 Paylaşılan durum
+
+- `shared.params = (log2f_hedef, amp_hedef, gate, snap_id, t)` — değişmez tuple.
+- Ana thread yeni tuple'ı **atar**, callback **bir kez okur**. Referans ataması/okuması CPython'da atomik; kilit yok, yarım güncelleme yok.
+- `snap_id` (Düzeltme 4): "glide'sız atla" isteği bir **bayrak değil, sayaç**tır. El geri döndüğünde ana thread `snap_id`'yi bir artırır. Callback, son gördüğü `snap_id`'yi kendi durumunda tutar; yeni değer farklıysa `log2f` durumunu doğrudan hedefe eşitler ve gördüğü değeri günceller.
+  - Neden bayrak değil: bayrağı kim, ne zaman sıfırlayacak? Callback sıfırlarsa paylaşılan durumu iki thread yazar (kilit gerekir); ana thread sıfırlarsa callback bayrağı hiç görmeden kaçırabilir veya iki kez uygulayabilir. Sayaçta yalnızca ana thread yazar, callback yalnızca okur; her snap tam bir kez uygulanır.
+- Ters yön (tanı): callback ön-ayrılmış bir NumPy halka tamponuna blok süresi ve underrun bayrağı yazar, bir tamsayı indeks artırır; ana thread okuyup gösterir. Callback hiçbir zaman ekrana yazmaz.
+
+### 3.3 Faz akümülatörü
+
+- Durum: tek bir `float64` faz, birim döngü cinsinden `[0, 1)`.
+- Her blok: `artış[n] = f[n] / fs` (örnek başına döngü), `faz[n] = faz0 + cumsum(artış)`, blok sonunda `faz0 = faz[-1] mod 1`.
+- **Neden:** Frekansı doğrudan `sin(2π f t)`'ye koyarsak f değişince faz zıplar (tık). Akümülatör fazı entegre ettiği için frekans ne kadar hızlı değişirse değişsin dalga sürekli kalır.
+- **Neden float64 ve mod 1:** Faz sınırsız büyürse float hassasiyeti zamanla düşer ve perde kayar/gürültülenir. Her blokta sarmak bunu önler.
+- Faz 1'de yalnızca sinüs var (karar 14). Sonra eklenecek harmonikler aynı fazdan türetilir (`sin(2π·k·faz)`), böylece birbirine kilitli kalırlar. `k·f > ~0,45·fs` olan harmonik sıfırlanır (aliasing). `tanh` sonsuz harmonik üretir; hafif sürüşte sorun değil ama yüksek perdede aliasing kulakla kontrol edilecek.
+
+### 3.4 Örnek bazında parametre yumuşatma (Düzeltme 1)
+
+Sorun: Gerçek tek kutuplu filtre (`y[n] = y[n-1] + a·(x − y[n-1])`) geri beslemelidir; NumPy'de döngüsüz yazılamaz, örnek başına Python döngüsü ise bütçeye sığmaz.
+
+Çözüm: Callback'in gördüğü hedef blok boyunca **sabit**. Sabit girişli tek kutuplu filtrenin yinelemesi kapalı forma sahiptir:
+
+```
+y[n] = hedef + (y₀ − hedef) · e^(−n/(τ·fs)),   n = 1…N
+```
+
+- **Nereden geliyor:** `a = 1 − e^(−1/(τ·fs))` seçilirse `y[n] − hedef = (1 − a)·(y[n−1] − hedef) = e^(−1/(τ·fs))·(y[n−1] − hedef)`; n adım sonra `(y₀ − hedef)·e^(−n/(τ·fs))`. Bu yaklaşım değil, örnek bazlı filtrenin birebir aynısı.
+- **Maliyet:** `azalma[n] = e^(−n/(τ·fs))` dizisi N ve τ değişmedikçe **önceden hesaplanıp saklanır**. Callback'te bir blok = bir çarpma + bir toplam (`out=` ile ön-ayrılmış tampona). τ değişirse dizi callback dışında yeniden hesaplanıp referansı atanır.
+- **Blok sonu durumu:** `y₀ ← y[N]`; sonraki blok buradan devam eder, yani blok sınırında süreksizlik yok.
+- Doğrusal rampa, `scipy.signal.lfilter` ve `numba` seçenekleri kalktı (karar 10 düştü).
+
+Parametreler:
+- `log2f`: τ_glide, varsayılan **15 ms**, ayarlanabilir (karar 11). Log uzayında yumuşatılır ki glide müzikal olarak eşit hızda olsun.
+- `amp`: aynı formül, **attack ve release için iki ayrı τ** (ör. 5 ms / 80 ms; kulakla seçilecek). Hedef mevcut değerden büyükse attack τ'su, küçükse release τ'su kullanılır. Gate kapanınca hedef 0, release ile söner.
+- `snap_id` değiştiğinde `log2f` durumu doğrudan hedefe eşitlenir (Bölüm 3.2).
+
+**Glide ile vibrato arasındaki takas (Düzeltme 2).** Glide tek kutuplu alçak geçiren filtredir; kesim frekansı `fc = 1/(2πτ)`, f frekansındaki salınımın korunan oranı `1/√(1 + (f/fc)²)`:
+
+| τ | fc | 6 Hz vibratonun korunan oranı | 30 Hz kare basamaklarının kalan oranı |
+|---|---|---|---|
+| 10 ms | 15,9 Hz | %94 | ~%47 (yalnızca yarıya iner) |
+| 15 ms (varsayılan) | 10,6 Hz | %87 | ~%33 |
+| 20 ms | 8,0 Hz | %80 | ~%26 |
+| 30 ms | 5,3 Hz | %66 | ~%17 |
+
+- Kısa τ vibratoyu korur ama 30 Hz basamakları az bastırır; uzun τ tersini yapar. Bu yüzden τ, simülasyonda yapay vibrato ve el kaybı/dönüş senaryosuyla seçilir (Bölüm 3.6).
+- Gecikme bütçesine "yumuşatma gecikmesi ≈ τ" satırı eklendi ([arge.md](arge.md) Bölüm 6).
+
+**Ses eğrisi (karar 13).** Taban −40 dB, el aşağı = sessiz; `u_v = 0` tam sessizlik (genlik hedefi 0), −40 dB değil.
+
+**Güvenlik limiteri (Düzeltme 5).** Zincirin son aşamasında sabit **−6 dBFS** tavan (doğrusal 10^(−6/20) ≈ 0,501); her koşulda aktif, kapatılamaz.
+- **[AÇIK, Faz 1 tasarımında önerilecek]:** Limiterin yapısı (sert kırpma / kazanç azaltan limiter) ve en yüksek genliğin (`u_v = 1`) tavana göre nerede durduğu. Tam genlikli sinüs tavanın üstündeyse limiter her zaman devrede olur ve sinüsü kırparak harmonik ekler; tavanın bir güvenlik ağı olarak kalması için en yüksek seviyenin tavanın altında seçilmesi gerekir.
+
+### 3.5 Callback içinde yasaklar ve nedenleri
+
+Bütçe: 256 örnek @ 48 kHz = **5,33 ms**. Bu sürede blok hazır değilse underrun = duyulan çıtırtı.
+
+| Yasak | Neden |
+|---|---|
+| Kilit beklemek (`Lock.acquire()`, `queue.get()` bloklayan) | Kilidi tutan thread ne zaman bırakacak belli değil |
+| `print`, `logging` | Terminal/dosya I/O'su bloklayabilir; logging içeride kilit kullanır |
+| Dosya, ağ, `time.sleep` | Süresi sınırsız |
+| Örnek başına Python döngüsü | 256 iterasyon × Python yavaşlığı = bütçeyi yer |
+| Büyük/değişken bellek ayırma, liste/dict oluşturma | Ayırıcı ve çöp toplayıcı (GC) duraksamaları |
+| GUI/OpenCV çağrısı, `import` | Thread-güvenli değil / beklenmedik süre |
+| İstisnanın dışarı kaçması | Stream durur; callback kendi hatasını yakalayıp sessizlik yazmalı |
+
+İzin verilenler: tek referans okumak, N uzunluğunda NumPy işlemleri (mümkünse `out=` ile ön-ayrılmış tamponlara; önceden hesaplanmış azalma dizisiyle çarpmak dahil), sayaç artırmak, ön-ayrılmış tampona yazmak, `status.output_underflow`'u saymak.
+
+**GIL notu:** Ana thread saf Python kodu çalıştırırken callback GIL'i bekler. CPython varsayılan olarak 5 ms'de bir GIL devreder (`sys.getswitchinterval()` = 0,005) — bu neredeyse tam bir blok süresi. `sys.setswitchinterval(0.001)` denenip underrun sayısına etkisi ölçülecek.
+
+### 3.6 Kamera simülasyon modu
+
+Karar 16: Faz 1'de var. Fare değeri 30 Hz'de örneklenip tutulur, üzerine şunlar eklenir (Düzeltme 2):
+- Ayarlanabilir gürültü (cent cinsinden).
+- **Yapay vibrato:** 6 Hz, ±30 cent, açılıp kapanabilir. Glide'ın vibratonun ne kadarını koruduğu duyulur.
+- **El kaybı/dönüş senaryosu:** kaynak bir süre kesilir (gate kapanır), sonra farklı bir perdede geri gelir. Bekle → sön → dönüşte `snap_id` ile glide'sız atlama → ses açılma sırası tıksız olmalı.
+
+Bununla:
+- 30 Hz basamakların glide ile temizlendiği duyulur,
+- τ_glide ile titreme/vibrato/gecikme takası kulakla ve grafikle görülür; **τ burada seçilir**,
+- Faz 3'e geldiğimizde ses tarafındaki her sorun önceden elenmiş olur.
+
+### 3.7 Faz 1 test ve ölçütleri
+
+- **Çevrimdışı (ses kartı yok):** `dsp.render` ile hızlı bir frekans süpürmesi üret; dalgada süreksizlik yok, spektrogramda zipper bandı yok (notebook'ta çizilir).
+- **Canlı:** 1 dakika çalma + aynı anda CPU yükü (ör. pencereyi sürükleme, bir derleme) → underrun = 0, callback süresinin p99'u blok süresinin < %30'u, LatencyMon'da kırmızı uyarı yok (Windows; Ubuntu'da Faz 3'te `pw-top` ERR = 0).
+- **Kulak testi:** hızlı glissando, ani susturma, el kaybı/dönüş senaryosu tıksız; yapay vibrato açıkken farklı τ değerleri karşılaştırılır.
+- **Limiter:** çıkış hiçbir koşulda −6 dBFS'i aşmaz (çevrimdışı `dsp.render` ile en kötü durum girdileriyle kontrol).
+
+---
+
+## 4. Kararlar (Faz 0 + Faz 1)
+
+2026-10-13'te Emir karar verdi. Ayrıntı ve gerekçeler: [kararlar.md](kararlar.md). Numaralar Emir'in kararlarındaki numaralardır.
+
+### Faz 0
+
+| # | Konu | Karar |
+|---|---|---|
+| 1 | Ortam aracı | `venv` + `pip` |
+| 2 | Python sürümü | 3.12, Windows'ta `py -3.12`; Ubuntu'yla aynı sürüm |
+| 3 | ROS izolasyonu | Windows'ta geçersiz. Ubuntu için: `setup_venv.sh` → `activate`'e `unset PYTHONPATH`; `.vscode/settings.json`'da yalnızca `linux` anahtarında `PYTHONPATH` temizlenir |
+| 4 | Kamera gecikmesi ölçüm yöntemi | Ekran ms sayacı + telefon fotoğrafı |
+| 5 | Ana platform | Windows 11; Ubuntu ölçümü Faz 3'ten sonra |
+| 6 | Harici 60 fps kamera | Faz 0 rakamlarından sonra |
+
+Ölçümle karar verilecek (açık): WASAPI shared / exclusive; kamera backend'i DSHOW / MSMF.
+
+### Faz 1
+
+| # | Konu | Karar |
+|---|---|---|
+| 7 | Ses motoru başlangıcı | sounddevice + NumPy (WASAPI) |
+| 8 | Blok boyutu | 256; Faz 0 ölçümleri `olcumler.md`'ye girince kesinleşir |
+| 9 | Örnekleme hızı | Ses cihazının Windows varsayılan biçimi; WASAPI shared modda stream hızı bununla eşleşmeli. Faz 0 ölçümüyle kesinleşir |
+| 10 | Yumuşatma yöntemi | Düştü; yerine kapalı form (Düzeltme 1, Bölüm 3.4) |
+| 11 | Glide süresi | τ varsayılan 15 ms, ayarlanabilir; kesin değer simülasyonda kulakla |
+| 12 | Perde aralığı | 3 oktav (≈ 9 cent/px), ayarlanabilir |
+| 13 | Ses eğrisi ve yönü | Taban −40 dB, el aşağı = sessiz; `u_v = 0` tam sessizlik |
+| 14 | Faz 1 tınısı | Yalnızca sinüs |
+| 15 | Fare arayüzü | OpenCV penceresi |
+| 16 | Kamera simülasyon modu | Faz 1'de var (yapay vibrato ve el kaybı/dönüş dahil) |
+
+### Düzeltmeler
+
+1. Yumuşatma: tek kutuplu filtrenin kapalı formu; azalma dizisi önceden hesaplanır; genlikte ayrı attack/release τ (Bölüm 3.4).
+2. Glide/vibrato takası; simülasyona yapay vibrato ve el kaybı/dönüş; bütçeye "yumuşatma gecikmesi ≈ τ" (Bölüm 3.4, 3.6).
+3. √n kazancı iyimser; Faz 2'de ölçülecek (Bölüm 5).
+4. snap bayrak değil sayaç: `snap_id` (Bölüm 3.2).
+5. Güvenlik limiteri: son aşamada sabit −6 dBFS tavan, her koşulda aktif (Bölüm 3.4).
+
+---
+
+## 5. Faz 2'ye devredilen ölçümler (Düzeltme 3)
+
+Avuç merkezi gibi n noktanın ortalamasının gürültüyü ~√n azaltacağı varsayımı iyimser, çünkü aynı elin landmark hataları birbirinden bağımsız değil (model eli bir bütün olarak tahmin eder; bir karede kayan tahmin noktaları birlikte kaydırır). Faz 2'de:
+
+- **Titreme:** El sabitken avuç merkezinin titremesi ile tek bir noktanın titremesi ayrı ayrı ölçülür (px ve cent cinsinden). Oran, ortalamanın gerçek kazancını verir.
+- **Vibrato landmark'lara ulaşıyor mu:** 6 Hz vibrato 30 fps'te döngü başına yalnızca 5 kare demek. Kasıtlı 6 Hz vibrato yapılırken kontrol sinyalinin spektrumunda 6 Hz tepe görülüyor mu, genliği ne kadar?
