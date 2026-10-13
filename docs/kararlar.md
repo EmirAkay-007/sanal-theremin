@@ -1,0 +1,73 @@
+# Karar kaydı
+
+Projede verilmiş kararlar, tarih sırasıyla. Kararları Emir verir; bu dosyaya girmiş bir karar, Emir yeniden açmadıkça kapalıdır.
+Madde numaraları `docs/plan-faz0-faz1.md` Bölüm 4'teki karar numaralarıdır (Emir'in kararlarında kullandığı numaralama).
+
+---
+
+## 2026-10-13 — Faz 0 ve Faz 1 planı kararları
+
+Kaynak: Emir'in `faz0-faz1-plan.md` incelemesi.
+
+### Önerildiği gibi onaylananlar
+
+| # | Konu | Karar |
+|---|---|---|
+| 1 | Ortam aracı | `venv` + `pip` |
+| 4 | Kamera gecikmesi ölçüm yöntemi | Ekranda ms sayacı + telefon fotoğrafı |
+| 6 | Harici 60 fps kamera | Karar Faz 0 rakamlarından sonra |
+| 7 | Ses motoru başlangıcı | `sounddevice` + NumPy |
+| 8 | Blok boyutu | 256 örnek (Faz 0 ölçümünden sonra kesinleşir) |
+| 14 | Faz 1 tınısı | Yalnızca sinüs |
+| 15 | Fare arayüzü | OpenCV penceresi |
+| 16 | Kamera simülasyon modu | Faz 1'de var |
+
+### Değişenler
+
+| # | Konu | Karar |
+|---|---|---|
+| 2 | Python sürümü | **3.12**, Windows'ta `py` launcher ile (`py -3.12`). Ubuntu'yla aynı sürüm, karşılaştırma temiz kalsın. |
+| 3 | ROS izolasyonu | Windows'ta geçersiz (ROS yok). Yalnızca ileride Ubuntu testi için: `scripts/setup_venv.sh` venv'in `activate` betiğine `unset PYTHONPATH` ekler; `.vscode/settings.json`'da `PYTHONPATH` yalnızca `linux` anahtarında temizlenir. |
+| 5 | Ana platform | **Windows 11** ana platform. Ubuntu 24.04 Faz 3'te karşılaştırma için test edilir; Ubuntu ölçümü Faz 3'ten sonra. |
+| 9 | Örnekleme hızı | Ses cihazının Windows'taki varsayılan biçimi (Ses ayarları → cihaz özellikleri → Gelişmiş). WASAPI paylaşımlı modda stream hızı bununla eşleşmeli. Faz 0 ölçümünden sonra kesinleşir. |
+| 10 | Yumuşatma yöntemi | Madde düştü; yerine Düzeltme 1. |
+| 11 | Glide süresi | τ varsayılan **15 ms**, ayarlanabilir. Kesin değer simülasyonda kulakla seçilecek. |
+| 12 | Perde aralığı | **3 oktav** (≈ 9 cent/px), ayarlanabilir. |
+| 13 | Ses eğrisi ve yönü | Taban **−40 dB**, el aşağı = sessiz. `u_v = 0` tam sessizlik demek. |
+
+Açık kalan, numarasız iki konu: WASAPI shared/exclusive seçimi ve kamera backend'i (DSHOW/MSMF). İkisi de Faz 0'da ölçülüp rakamla karar verilecek.
+
+### Düzeltmeler
+
+1. **Yumuşatma.** Hedef blok boyunca sabit olduğu için tek kutuplu filtrenin kapalı formu kullanılır:
+   `y[n] = hedef + (y₀ − hedef)·e^(−n/(τ·fs))`, n = 1…N.
+   - Azalma dizisi `e^(−n/(τ·fs))`, N ve τ değişmedikçe önceden hesaplanıp saklanır.
+   - Doğrusal rampa, scipy ve numba seçenekleri kalktı.
+   - Genlik için de aynı formül; attack ve release için iki ayrı τ.
+2. **Glide ile vibrato arasındaki takas.** Kesim frekansı `fc = 1/(2πτ)`:
+   - τ = 10 ms: 6 Hz vibratonun %94'ü korunur, ama 30 Hz kare basamakları yalnızca yarıya iner.
+   - τ = 20 ms: vibratonun %80'i korunur.
+   - τ = 30 ms: vibratonun %66'sı korunur.
+   - Bu yüzden simülasyon moduna yapay vibrato (6 Hz, ±30 cent, açılıp kapanabilir) ve el kaybı/dönüş senaryosu eklenir; τ bununla seçilir.
+   - Gecikme bütçesine "yumuşatma gecikmesi ≈ τ" satırı eklenir.
+3. **√n kazancı iyimser,** çünkü aynı elin landmark hataları birbirinden bağımsız değil. Faz 2'de iki ölçüm:
+   - Avuç merkezinin titremesi ile tek bir noktanın titremesi ayrı ayrı.
+   - 6 Hz vibratonun landmark'lara ulaşıp ulaşmadığı (30 fps'te döngü başına 5 kare).
+4. **snap bayrak değil sayaç.** Paylaşılan tuple'da `snap_id` tutulur; callback son gördüğü değerden farklıysa snap'i bir kez uygular.
+5. **Güvenlik limiteri.** Çıkışın son aşamasında sabit **−6 dBFS** tavan; her koşulda aktif.
+
+---
+
+## 2026-10-13 — Repo iskeleti (Thread 1) kararları
+
+| Konu | Karar |
+|---|---|
+| Dokümanların dili | `docs/` Türkçe. README, CLAUDE.md, kod yorumları ve commit mesajları İngilizce. |
+| mediapipe | Şimdiden `requirements.txt`'de (Faz 2'ye bırakılmadı). Gerekçe: Faz 0'da `opencv-python` kurulup Faz 2'de mediapipe `opencv-contrib-python` getirince iki OpenCV paketi çakışırdı. |
+| OpenCV paketi | mediapipe belirler. `pip show mediapipe` Requires satırında `opencv-contrib-python` varsa `requirements.txt`'ye ayrıca OpenCV yazılmaz; yoksa `opencv-python` eklenir. İki OpenCV paketi asla birlikte kurulmaz; kurulum betikleri ikisi birden kuruluysa hata koduyla çıkar. 2026-10-13 kontrolü: mediapipe 1.1.0 (Windows ve Linux wheel'i) `opencv-contrib-python` istiyor, bu yüzden `requirements.txt`'de OpenCV yok. |
+| Sürüm sabitleme | `requirements.txt`'de yalnızca doğrudan bağımlılıklar, alt sınırla. Kesin sürümler platform başına ayrı lock dosyasında: `requirements-windows.lock` (şimdi), `requirements-linux.lock` (Faz 3). Betikler lock varsa ondan kurar; yoksa `requirements.txt`'den kurup lock'u üretir. Windows lock'unu Emir ilk kurulumdan sonra commit'ler; bulutta üretilen Linux lock'u commit'lenmez. |
+| sys.path kontrolü | `.venv` veya temel Python kurulumu dışında bir yol varsa hata koduyla çıkış. `sys.path[0]` muaf (betiğin dizini, `-c` ile çalışınca boş string). |
+| `setup_venv.ps1` | Yalnızca ASCII karakter (Windows PowerShell 5.1, BOM'suz UTF-8'i sistem kod sayfasıyla okur). |
+| `.vscode/` | Yalnızca `settings.json` repoya girer. Yorumlayıcı yolu sabit yazılmaz. Linux anahtarında `"PYTHONPATH": null` (null değişkeni siler, boş string tanımlı bırakır). |
+| Lisans | Şimdilik yok; repo private. Public'e geçerken eklenecek. |
+| libportaudio2 | Bulutta yoksa `sounddevice` import hatası kurulum hatası sayılmaz. |
