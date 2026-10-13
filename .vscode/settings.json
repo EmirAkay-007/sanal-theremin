@@ -1,0 +1,12 @@
+{
+    // The interpreter path is not hard-coded: the Python extension finds
+    // ./.venv in the workspace root by itself.
+    "python.terminal.activateEnvironment": true,
+
+    // Ubuntu only: ROS 2 sets PYTHONPATH, which leaks ROS packages into the
+    // venv. null removes the variable in integrated terminals; an empty
+    // string would leave it defined. Windows and macOS are not affected.
+    "terminal.integrated.env.linux": {
+        "PYTHONPATH": null
+    }
+}
