@@ -345,3 +345,9 @@ Avuç merkezi gibi n noktanın ortalamasının gürültüyü ~√n azaltacağı 
 
 - **Titreme:** El sabitken avuç merkezinin titremesi ile tek bir noktanın titremesi ayrı ayrı ölçülür (px ve cent cinsinden). Oran, ortalamanın gerçek kazancını verir.
 - **Vibrato landmark'lara ulaşıyor mu:** 6 Hz vibrato 30 fps'te döngü başına yalnızca 5 kare demek. Kasıtlı 6 Hz vibrato yapılırken kontrol sinyalinin spektrumunda 6 Hz tepe görülüyor mu, genliği ne kadar?
+
+---
+
+## 6. Açık notlar (karar değil)
+
+- **Faz 3, kamera fps kontrolü (Emir, 2026-10-14).** Faz 0'da düşük ışık telafisi açıkken kamera ~15–20 fps'e düştü; kapatınca 30 fps ([olcumler.md](olcumler.md) "Kamera — bulgular"). Ayar sürücüde kalıcı ama sürücü güncellemesi veya başka bir uygulama onu geri açabilir. Bu yüzden uygulama açılışta gerçek fps'i ve kare aralığı p50'sini ölçsün; fps 30'un altındaysa uyarsın.

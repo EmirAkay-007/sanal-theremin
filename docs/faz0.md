@@ -25,6 +25,26 @@ Araçlar `tools/` altında, her biri tek dosya ve `--help` ile tüm seçenekleri
 
 **Sorun varsa:** Güç modu menüsü yoksa veya gri ise laptop pilde olabilir; prize tak. Dell'in kendi güç uygulaması (Dell Power Manager / Alienware Command Center) Windows'un modunu ezebilir; oradaki modu da not et.
 
+### 1.1 Çıktıları kaydetme
+
+Her aracın çıktısı hem ekranda görünsün hem dosyaya eklensin. `data/` git'e girmez. Terminali açınca bir kez:
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$env:PYTHONIOENCODING = "utf-8"
+New-Item -ItemType Directory -Force data\faz0 | Out-Null
+```
+
+Sonra her çalıştırma bu kalıpla:
+
+```powershell
+python -u tools\camera_probe.py --backend dshow | Tee-Object -Append data\faz0\kamera.txt
+```
+
+- `-u`: Python çıktıyı tamponlamadan yazar; yoksa satırlar boru (`|`) üzerinden geç ve toplu gelir.
+- `Tee-Object -Append`: çıktıyı ekranda gösterir ve dosyanın sonuna ekler; aynı dosyada birden çok çalıştırma birikir.
+- İlk iki satır: PowerShell'in ve Python'un boru üzerinden UTF-8 konuşmasını sağlar. Yoksa ffmpeg'in Türkçe cihaz adları ve `→` gibi karakterler bozulur.
+
 ---
 
 ## 2. Python ve venv
@@ -98,11 +118,23 @@ pixel_format=yuyv422  min s=640x480 fps=… max s=640x480 fps=…
 Bunları olcumler.md "Kamera: desteklenen modlar" tablosuna yaz.
 
 **Sorun varsa:**
-- `ffmpeg` tanınmıyor: winget kurulumundan sonra PowerShell'i kapatıp yeniden aç (PATH yenilenir).
+- `ffmpeg` tanınmıyor: winget kurulumundan sonra PowerShell'i kapatıp yeniden aç (PATH yenilenir). Bazı makinelerde (Emir'inkinde, 2026-10-14) winget `ffmpeg.exe`'yi `WinGet\Links`'e koymuyor, PATH'i değiştiriyor; aynı terminalde hemen çalıştırmak için tam yolu bul ve `&` ile çağır:
+  ```powershell
+  $ffmpeg = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName
+  & $ffmpeg -hide_banner -f dshow -list_devices true -i dummy
+  ```
 - İki kamera görünüyorsa biri Windows Hello IR kamerası olabilir; adında "IR" geçeni değil, RGB olanı kullan. OpenCV'de `--device 0` yanlış kamerayı açarsa `--device 1` dene.
 - `-list_options` "Could not enumerate video options" veriyorsa kamera başka bir uygulamada açık.
 
 ### 3.3 Kamera sondası (`tools/camera_probe.py`)
+
+**Önce (zorunlu): düşük ışık telafisini kapat.** Kamera sürücüsündeki "Low Light Compensation" açıkken kamera pozlamayı uzatıp fps'i düşürür (bu makinede oda ışığında 15,6 fps; [olcumler.md](olcumler.md) "Kamera — bulgular"). Ayar sürücüde kalıcıdır, bir kez kapatmak yeter:
+
+```powershell
+python tools\camera_probe.py --backend dshow --show-settings --warmup 60
+```
+
+Açılan pencerede **Camera Control** sekmesi → **Low Light Compensation** kutusunu kapat, Tamam'a bas. **Bu çalıştırmanın sonuçlarını kullanma:** ayarı ölçüm sırasında değiştirmek kamerayı yeniden başlatır ve ölçümü bozar. `--warmup 60` yalnızca pencereyi açık tutmak için. Ölçümleri sonra ayrı çalıştırmalarla yap. Ayar sürücü güncellemesiyle veya başka bir uygulamayla (ör. Kamera uygulaması, Dell yazılımı) yeniden açılabilir; şüphelenirsen pencereyi tekrar aç ve bak.
 
 Varsayılan istek: MJPG, 640×480, 30 fps, BUFFERSIZE=1; ilk 2 s ısınma kareleri sayılmaz, sonra 300 kare ölçülür. İyi ışıkta şu üç çalıştırmayı yap, sonra loş ışıkta tekrarla:
 
@@ -138,25 +170,34 @@ Requested vs read back (get)
 Measured
   fps                   : …
   frame interval mean   : … ms
+  frame interval p50    : … ms
   frame interval p95    : … ms
-  ...
-Row for docs/olcumler.md (fill in the light column):
-| DSHOW | - | MJPG 640x480 30 | … | 1 -> … | … | … | … | … | |
+  frame interval max    : … ms
+  failed reads          : …
+  identical to previous : … of 300 frames
+  unique fps            : …
+  unique interval p50   : … ms
+  unique interval p95   : … ms
+
+Row for docs/olcumler.md (fill in the #, light and note columns):
+| | DSHOW | - | MJPG 640x480 30 | … | 1 -> … | … | … | … | … | … | … | … | … | | |
 ```
-Son satırı olcumler.md'deki tabloya yapıştır ve "Işık" sütununu doldur.
+Son satırı olcumler.md'deki tabloya yapıştır; "#", "Işık" ve "Not" sütunlarını doldur (Not: telafi açık/kapalı).
 
 **Çıktıyı okurken:**
 - `set()` `True` döndürmesi ayarın uygulandığını kanıtlamaz; asıl bilgi `get` ile okunan değer ve `frame array` boyutudur.
-- **MSMF'de FOURCC satırı kameranın formatını göstermez.** OpenCV 5 kaynağına göre (`cap_msmf.cpp`) MSMF yerel formatı yalnız çözünürlük ve fps'e göre seçer; `CAP_PROP_FOURCC` dönüştürülmüş çıkış formatıdır. Bu yüzden MSMF'de FOURCC `set()` `False` döner ve okunan değer `not a FOURCC` görünebilir. MSMF'nin MJPG mi YUY2 mi kullandığını en iyi ölçülen fps gösterir (YUY2 yüksek çözünürlükte USB bant genişliği yüzünden düşük fps verir).
+- **MSMF'de FOURCC satırı kameranın formatını göstermez.** OpenCV 5 kaynağına göre (`cap_msmf.cpp`) MSMF yerel formatı yalnız çözünürlük ve fps'e göre seçer; `CAP_PROP_FOURCC` dönüştürülmüş çıkış formatıdır. Bu yüzden MSMF'de FOURCC `set()` `False` döner ve okunan değer `not a FOURCC` görünebilir. MSMF'nin MJPG mi YUY2 mi kullandığını en iyi benzersiz fps gösterir (aşağıda).
 - **BUFFERSIZE:** OpenCV 5 kaynağında ne DSHOW ne MSMF `CAP_PROP_BUFFERSIZE`'ı işliyor; araç yine de ayarlayıp okunan değeri yazar. Okunan değer 1 değilse tampon ayarı uygulanmıyor demektir; tabloya okunan değeri yaz.
 - **DSHOW'da ayar sırası önemli:** Genişlik/yükseklik FOURCC'siz değişirse sürücü varsayılan tipe, FPS değişirse FOURCC'siz yeniden başlar. Araç bu yüzden FPS → genişlik → yükseklik → FOURCC sırasıyla ayarlar.
+- **fps tek başına yetmez, aralık dağılımına bak.** 2026-10-14'te MSMF (HW on, telafi açık) ortalama 30 fps verdi ama p50 7 ms'ydi: kareler ikişer geliyordu. Bu iki şey olabilir: kamera kareleri toplu teslim ediyor (her kare yeni) ya da backend aynı kareyi iki kez veriyor (kopya). Araç her kareyi bir öncekiyle bayt bayt karşılaştırır: `identical to previous` kopya kare sayısıdır, `unique fps` ve `unique interval` yalnızca değişen karelerden hesaplanır. Gerçek ardışık kareler sensör gürültüsü yüzünden pratikte bayt bayt aynı olmaz; tam karanlıkta veya kamera kapağı kapalıyken bu ayrım bozulabilir.
+- MSMF'nin MJPG mi YUY2 mi seçtiğini en iyi `unique fps` gösterir: bu kamerada YUYV 1280×720 en fazla 10 fps (3.2'deki liste), bu yüzden 1280×720'de 10 fps'in üstündeki benzersiz fps MJPG demektir.
 - Kare aralığı p95'i ortalamadan çok büyükse (ör. ortalama 33 ms, p95 60 ms+) kareler düzensiz geliyor: düşük ışık, USB bant genişliği veya CPU güç modu.
 
 **Sorun varsa:**
 - `ERROR: camera did not open`: izin (3.1), başka uygulama, yanlış `--device`.
 - `camera opened but returned no frame`: genelde izin kapalı veya kamera başka uygulamada.
 - MSMF'de `open -> first frame` birkaç saniye: `--msmf-hw-transforms off` ile farkı ölç; tabloda iki satır olarak dursun.
-- Ölçülen fps istenenin yarısı civarında: loş ışık (otomatik pozlama). DSHOW'da `--show-settings` sürücünün ayar penceresini açar; "düşük ışık telafisi" / otomatik pozlama oradan kapatılıp tekrar ölçülebilir. Ne değiştirdiğini "Not" olarak yaz.
+- Ölçülen fps istenenin yarısı civarında: düşük ışık telafisi yeniden açılmış olabilir (bu bölümün başındaki adım). Ne değiştirdiğini "Not" olarak yaz.
 
 ### 3.4 Cam-to-screen gecikmesi (`tools/cam_latency.py`)
 

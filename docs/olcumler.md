@@ -13,15 +13,15 @@ Her ölçüm oturumu için bir satır. Ölçümler prizde ve hep aynı güç mod
 
 | Tarih | Prizde mi | Windows güç modu | Ses iyileştirmeleri (hoparlör / mikrofon) | Loopback yöntemi (hoparlör+mikrofon / kablo) | Not |
 |---|---|---|---|---|---|
-| | | | | | |
+| 2026-10-14 ~23:00 | evet | En iyi performans | - | - | Kamera ölçümleri (`camera_probe.py`); ışık ve telafi ayarı her satırda. Ham çıktı: `data\faz0\kamera.txt` (Emir'in makinesinde, git'e girmez). |
 
 ### Sistem
 
 | Alan | Değer |
 |---|---|
-| Python (`py -0p`) | |
+| Python (`py -0p`) | 3.12.10 (.venv) |
 | `requirements-windows.lock` commit'i | |
-| Kamera adı (`Get-PnpDevice` / ffmpeg) | |
+| Kamera adı (`Get-PnpDevice` / ffmpeg) | Integrated Webcam (USB vid_0c45 pid_6d1a). IR kamera yok. |
 | Ses çıkış cihazı (WASAPI) | |
 | Çıkış cihazının varsayılan biçimi (bit, Hz) | |
 | Ses giriş cihazı (WASAPI, loopback) | |
@@ -31,22 +31,54 @@ Her ölçüm oturumu için bir satır. Ölçümler prizde ve hep aynı güç mod
 
 ### Kamera: desteklenen modlar (ffmpeg `-list_options`)
 
+DirectShow pin "Yakala", 2026-10-14. Hiçbir modda 30 fps'in üstü yok; YUYV 1280×720 yalnızca 10 fps.
+
 | Format | Çözünürlük | fps aralığı |
 |---|---|---|
-| | | |
+| MJPG | 1280×720 | 30 |
+| MJPG | 960×540 | 30 |
+| MJPG | 848×480 | 30 |
+| MJPG | 640×480 | 30 |
+| MJPG | 640×360 | 30 |
+| YUYV (yuyv422) | 640×480 | 30 |
+| YUYV (yuyv422) | 1280×720 | 10 |
+| YUYV (yuyv422) | 640×360 | 30 |
+| YUYV (yuyv422) | 424×240 | 30 |
+| YUYV (yuyv422) | 320×240 | 30 |
+| YUYV (yuyv422) | 320×180 | 30 |
+| YUYV (yuyv422) | 160×120 | 30 |
 
 ### Kamera: sonda (`tools/camera_probe.py`)
 
-Satırları araç yazdırır; "Işık" elle doldurulur. HW dönüşümleri: MSMF için `--msmf-hw-transforms` (on = OpenCV varsayılanı); DSHOW'da yok (-). MSMF'de "gerçekleşen format" kameranın değil, OpenCV'nin çıkış formatıdır ([faz0.md](faz0.md) 3.3).
+Satırları araç yazdırır; "Işık" ve "Not" elle doldurulur. HW dönüşümleri: MSMF için `--msmf-hw-transforms` (on = OpenCV varsayılanı); DSHOW'da yok (-). MSMF'de "gerçekleşen format" kameranın değil, OpenCV'nin çıkış formatıdır ([faz0.md](faz0.md) 3.3): `0x00000016` = 22 = `D3DFMT_X8R8G8B8`, yani `MFVideoFormat_RGB32`. "Benzersiz fps" ve "Kopya kare" (bir önceki kareyle bayt bayt aynı kareler) 2026-10-14 ölçümlerinden sonra eklendi; o satırlarda boş.
 
-| Backend | HW dönüşümleri | İstenen format / çözünürlük / fps | Gerçekleşen format / çözünürlük / fps | BUFFERSIZE istenen → okunan | Açılma → ilk kare (ms) | Ölçülen fps | Kare aralığı ort. (ms) | Kare aralığı p95 (ms) | Işık |
-|---|---|---|---|---|---|---|---|---|---|
-| DSHOW | - | | | | | | | | iyi |
-| DSHOW | - | | | | | | | | loş |
-| MSMF | on | | | | | | | | iyi |
-| MSMF | on | | | | | | | | loş |
-| MSMF | off | | | | | | | | iyi |
-| MSMF | off | | | | | | | | loş |
+Telafi = kamera sürücüsündeki "Low Light Compensation" (DSHOW ayar penceresi, Camera Control sekmesi).
+
+| # | Backend | HW dönüşümleri | İstenen format / çözünürlük / fps | Gerçekleşen format / çözünürlük / fps | BUFFERSIZE istenen → okunan | Açılma → ilk kare (ms) | Ölçülen fps | Kare aralığı ort. (ms) | p50 (ms) | p95 (ms) | Maks (ms) | Benzersiz fps | Kopya kare | Işık | Not |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | DSHOW | - | MJPG 640x480 30 | MJPG 640x480 30 | 1 → -1 | 3198 | 15.58 | 64.17 | 64.06 | 80.80 | 92.64 | | | gece oda ışığı | telafi açık |
+| 2 | MSMF | on | MJPG 640x480 30 | 0x00000016 640x480 30 | 1 → 1 | 2886 | 30.05 | 33.28 | 6.86 | 77.13 | 110.51 | | | gece oda ışığı | telafi açık |
+| 3 | MSMF | off | MJPG 640x480 30 | 0x00000016 640x480 30 | 1 → 1 | 1212 | 29.87 | 33.48 | 29.15 | 79.00 | 107.34 | | | gece oda ışığı | telafi açık |
+| 4 | DSHOW | - | YUY2 640x480 30 | YUY2 640x480 30 | 1 → -1 | 2195 | 17.03 | 58.72 | 60.54 | 79.58 | 101.31 | | | gece oda ışığı | telafi açık |
+| 5 | DSHOW | - | MJPG 1280x720 30 | MJPG 1280x720 30 | 1 → -1 | 3091 | 15.24 | 65.63 | 64.71 | 83.99 | 107.20 | | | gece oda ışığı | telafi açık |
+| 6 | MSMF | on | MJPG 1280x720 30 | 0x00000016 1280x720 30 | 1 → 1 | 2737 | 30.04 | 33.29 | 7.38 | 73.53 | 96.76 | | | gece oda ışığı | telafi açık |
+| 7 | DSHOW | - | MJPG 640x480 30 | MJPG 640x480 30 | 1 → -1 | 2946 | 19.97 | 50.08 | 48.52 | 64.48 | 79.55 | | | oda + masa lambası | telafi açık |
+| 9 | DSHOW | - | MJPG 640x480 30 | MJPG 640x480 30 | 1 → -1 | 2607 | 29.89 | 33.45 | 32.26 | 47.96 | 53.96 | | | oda + masa lambası | telafi kapalı |
+| 10 | MSMF | off | MJPG 640x480 30 | 0x00000016 640x480 30 | 1 → 1 | 904 | 29.99 | 33.35 | 32.08 | 51.47 | 84.32 | | | oda + masa lambası | telafi kapalı |
+| 11 | DSHOW | - | MJPG 640x480 30 | MJPG 640x480 30 | 1 → -1 | 2665 | 29.90 | 33.45 | 32.27 | 48.62 | 66.81 | | | yalnız oda ışığı (loş) | telafi kapalı |
+
+Çalıştırma 8 (DSHOW, `--show-settings --warmup 30`) geçersiz: telafi ayarı ölçüm sırasında değiştirildi ve kamera yeniden başladı. Tabloya alınmadı.
+
+### Kamera — bulgular (2026-10-14, Emir)
+
+- Telafi açıkken kamera pozlamayı uzatıp fps'i düşürüyor: oda ışığında 15,6 fps (p50 64 ms), lambayla 20 fps (p50 49 ms). Format ve çözünürlükten bağımsız (YUY2 ve 720p de ~15-17 fps), yani sebep bant genişliği değil, pozlama.
+- Telafi kapalıyken (DSHOW, Camera Control sekmesi, Low Light Compensation) iki backend de gerçek 30 fps: DSHOW p50 32 / p95 48 / max 54 ms; MSMF HW off p50 32 / p95 51 / max 84 ms. Loş ışıkta da 29,9 fps.
+- MSMF düşük fps'te kareleri ikişer teslim ediyor: ortalama 30 fps ama p50 7 ms. fps sayısı tek başına yanıltıcı; aralık dağılımı şart.
+- BUFFERSIZE iki backend'de de uygulanmıyor (DSHOW get -1, MSMF 1; set False). Kaynak koddan beklenen.
+- MSMF HW transforms off açılışı 2,9 s'den ~1 s'ye indiriyor. DSHOW açılışı ~2,6-3,2 s.
+- MSMF 1280x720'de 30 fps verdi; yani MJPG seçti.
+
+Backend seçimi henüz yok; cam-to-screen gecikmesi (`cam_latency.py`) ölçüldükten sonra.
 
 ### Kamera: cam-to-screen gecikmesi (`tools/cam_latency.py` + telefon fotoğrafı)
 
