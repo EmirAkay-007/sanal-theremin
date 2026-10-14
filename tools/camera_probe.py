@@ -2,7 +2,9 @@
 
 Opens the camera with one backend, requests a format / resolution / fps and a
 buffer size, reads every value back with get(), then measures the real frame
-rate and the frame interval distribution with time.perf_counter.
+rate and the frame interval distribution with time.perf_counter. Each frame
+is also compared with the previous one: byte-identical frames are counted as
+repeats, and "unique fps" uses only the frames that changed.
 
 Usage (Windows, from the repository root, venv active):
     python tools\\camera_probe.py --backend dshow
@@ -97,6 +99,24 @@ def interval_stats(timestamps: np.ndarray) -> dict[str, float]:
     }
 
 
+def unique_frame_stats(timestamps: np.ndarray, is_dup: np.ndarray) -> dict[str, float]:
+    """Statistics over frames that differ from the previous one.
+
+    A frame byte-identical to the previous frame is a repeat (the backend
+    delivered the same image twice). Real consecutive frames differ by sensor
+    noise, so exact equality is a reliable test. Separates "frames arrive in
+    pairs but each is new" (batched delivery) from "every other frame is a copy".
+    """
+    unique = np.asarray(timestamps)[~np.asarray(is_dup, dtype=bool)]
+    out = {"duplicates": int(np.count_nonzero(is_dup))}
+    if unique.size < 2:
+        out.update(fps=float("nan"), p50_ms=float("nan"), p95_ms=float("nan"))
+    else:
+        st = interval_stats(unique)
+        out.update(fps=st["fps"], p50_ms=st["p50_ms"], p95_ms=st["p95_ms"])
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.backend == "msmf":
@@ -183,11 +203,15 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"Measuring {args.frames} frames...")
     stamps = np.empty(args.frames, dtype=np.float64)
+    is_dup = np.zeros(args.frames, dtype=bool)
+    prev = None  # copy of the previous frame; compared after the timestamp is taken
     failed = 0
     i = 0
     while i < args.frames:
-        ok = cap.grab() and cap.retrieve()[0]
-        if not ok:
+        ok = cap.grab()
+        if ok:
+            ok, frame = cap.retrieve()
+        if not ok or frame is None:
             failed += 1
             if failed > 10:
                 print("ERROR: too many failed reads.", file=sys.stderr)
@@ -195,10 +219,16 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             continue
         stamps[i] = time.perf_counter()
+        if prev is not None and prev.shape == frame.shape:
+            is_dup[i] = np.array_equal(frame, prev)
+            np.copyto(prev, frame)
+        else:
+            prev = frame.copy()
         i += 1
     cap.release()
 
     s = interval_stats(stamps)
+    u = unique_frame_stats(stamps, is_dup)
     print("\nMeasured")
     print(f"  fps                   : {s['fps']:.2f}")
     print(f"  frame interval mean   : {s['mean_ms']:.2f} ms")
@@ -206,14 +236,19 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  frame interval p95    : {s['p95_ms']:.2f} ms")
     print(f"  frame interval max    : {s['max_ms']:.2f} ms")
     print(f"  failed reads          : {failed}")
+    print(f"  identical to previous : {u['duplicates']} of {args.frames} frames")
+    print(f"  unique fps            : {u['fps']:.2f}")
+    print(f"  unique interval p50   : {u['p50_ms']:.2f} ms")
+    print(f"  unique interval p95   : {u['p95_ms']:.2f} ms")
 
     hw = args.msmf_hw_transforms if args.backend == "msmf" else "-"
     requested = f"{args.fourcc or '-'} {args.width}x{args.height} {args.fps:g}"
     actual = f"{got['fourcc']} {got['width']:.0f}x{got['height']:.0f} {got['fps']:g}"
-    print("\nRow for docs/olcumler.md (fill in the light column):")
-    print(f"| {args.backend.upper()} | {hw} | {requested} | {actual} | "
+    print("\nRow for docs/olcumler.md (fill in the #, light and note columns):")
+    print(f"| | {args.backend.upper()} | {hw} | {requested} | {actual} | "
           f"{args.buffersize} -> {got['buffersize']:.0f} | {(t_first - t0) * 1000:.0f} | "
-          f"{s['fps']:.2f} | {s['mean_ms']:.2f} | {s['p95_ms']:.2f} | |")
+          f"{s['fps']:.2f} | {s['mean_ms']:.2f} | {s['p50_ms']:.2f} | {s['p95_ms']:.2f} | "
+          f"{s['max_ms']:.2f} | {u['fps']:.2f} | {u['duplicates']} | | |")
     return 0
 
 

@@ -97,6 +97,27 @@ class TestCameraHelpers(unittest.TestCase):
         self.assertAlmostEqual(s["max_ms"], 50.0, places=6)
         self.assertAlmostEqual(s["fps"], 100 / dt.sum(), places=6)
 
+    def test_unique_frames_batched_vs_repeated(self):
+        # Pairs 7 ms apart every 66.7 ms: 30 frames/s on average.
+        pair_starts = np.arange(50) / 15.0
+        stamps = np.sort(np.concatenate([pair_starts, pair_starts + 0.007]))
+        # Batched delivery: every frame is new -> unique fps stays ~30.
+        batched = camera_probe.unique_frame_stats(stamps, np.zeros(stamps.size, dtype=bool))
+        self.assertEqual(batched["duplicates"], 0)
+        self.assertGreater(batched["fps"], 29.0)
+        # Repeats: the second of each pair is a copy -> unique fps ~15, p50 ~66.7 ms.
+        dup = np.zeros(stamps.size, dtype=bool)
+        dup[1::2] = True
+        repeated = camera_probe.unique_frame_stats(stamps, dup)
+        self.assertEqual(repeated["duplicates"], 50)
+        self.assertAlmostEqual(repeated["fps"], 15.0, places=6)
+        self.assertAlmostEqual(repeated["p50_ms"], 1000 / 15, places=6)
+
+    def test_unique_frames_all_repeats(self):
+        s = camera_probe.unique_frame_stats(np.arange(5.0), np.array([False, True, True, True, True]))
+        self.assertEqual(s["duplicates"], 4)
+        self.assertTrue(np.isnan(s["fps"]))
+
     def test_cam_latency_stats_short_input(self):
         self.assertEqual(cam_latency.interval_stats([1.0])["n"], 0)
         s = cam_latency.interval_stats([0.0, 0.01, 0.02])
