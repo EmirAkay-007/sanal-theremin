@@ -92,9 +92,17 @@ Oturum 2'de kopya kare sayacı 300 karenin içindeki sayıdır. Benzersiz aralı
 
 Backend seçimi henüz yok; cam-to-screen gecikmesi (`cam_latency.py`) ölçüldükten sonra.
 
-### Kamera: cam-to-screen gecikmesi (`tools/cam_latency.py` + telefon fotoğrafı)
+### Kamera: cam-to-screen gecikmesi — flash modu (`tools/cam_latency.py --mode flash`)
 
-Gecikme = canlı sayaç − kamera karesindeki sayaç. Kamera + yakalama + çizim + ekran gecikmesini birlikte içerir; kamera gecikmesi için üst sınırdır. Çizim döngüsü sütunları aracın çıkışta yazdığı "Draw loop" satırından.
+Ana ölçüm. Gecikme = ROI parlaklığı 0,5'i geçen ilk karenin varışı − ekrandaki değişim zamanı; kamera + yakalama + çizim + ekran gecikmesini birlikte içerir, kamera gecikmesi için üst sınırdır. Satırları araç yazdırır (her çalıştırma için yükselen ve düşen kenar). ROI dikey: ROI'nin kare yüksekliğindeki üst–alt konumu (%); rolling shutter yüzünden karşılaştırmalar aynı konumla geçerli. Seviye kayması: ölçüm sonundaki yeniden kalibrasyonda siyah / beyaz seviyelerinin başlangıca göre kayması (kontrastın %'si). Yöntem: [faz0.md](faz0.md) 3.4.1.
+
+| Backend | HW dönüşümleri | Çözünürlük / fps | Ekran Hz | Kenar | n (geçerli / değişim) | Ortalama (ms) | p50 (ms) | Min (ms) | Maks (ms) | Std (ms) | ROI dikey (%) | Seviye kayması siyah / beyaz (%) | timeBeginPeriod | Not |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | | | | | |
+
+### Kamera: cam-to-screen gecikmesi — counter modu (`tools/cam_latency.py` + telefon fotoğrafı)
+
+Flash modu için çapraz kontrol (3–5 fotoğraf). Gecikme = canlı sayaç − kamera karesindeki sayaç. Çizim döngüsü sütunları aracın çıkışta yazdığı "Draw loop" satırından.
 
 | Backend | Çözünürlük / fps | Ekran Hz | Örnek sayısı | Ortalama (ms) | Min (ms) | Maks (ms) | Çizim döngüsü ort. (ms) | Çizim döngüsü p95 (ms) |
 |---|---|---|---|---|---|---|---|---|

@@ -201,43 +201,86 @@ Son satırı olcumler.md'deki tabloya yapıştır; "#", "Işık" ve "Not" sütun
 
 ### 3.4 Cam-to-screen gecikmesi (`tools/cam_latency.py`)
 
+Aracın iki modu var. Ölçümü **flash modu** yapar (otomatik); **counter modu** (telefon fotoğrafı) 3–5 fotoğraflık çapraz kontrol içindir. İki mod da aynı büyüklüğü ölçer: kamera pozlaması + aktarım + yakalama + çizim + ekran gecikmesi. Ses yolunda ekran yok; bu yüzden sonuç kamera gecikmesinin **üst sınırıdır**. Ekran gecikmesi yenileme hızına bağlı olduğu için tabloda "Ekran Hz" sütunu var.
+
+Ölçümden önce 3.3'teki adımla düşük ışık telafisinin kapalı olduğundan emin ol; kayıt için 1.1'deki `Tee-Object` kalıbını kullan (ör. `data\faz0\gecikme.txt`).
+
+#### 3.4.1 Ana ölçüm: flash modu
+
+**Ayna kurulumu:** Harici ekran yoksa laptop kamerasının karşısına, ekranın ~15–25 cm önüne bir ayna koy; ayna kameraya bakacak açıda dursun, öyle ki kamera aynada ekranı görsün. Rakam okumak gerekmez: önizlemede beyaz karenin görünmesi yeterli.
+
 ```powershell
-python tools\cam_latency.py --backend dshow
-python tools\cam_latency.py --backend msmf
+python -u tools\cam_latency.py --backend dshow --mode flash --mirror
 ```
 
-Pencerenin solunda büyük bir ms sayacı, sağında kameradan gelen canlı kare var. Kamera sayacı görmeli: harici ekran kullanıyorsan pencereyi oraya taşı ve laptop kamerasını ona çevir; tek ekranda laptop kamerasının karşısına bir ayna koy ve aracı `--mirror` ile çalıştır (kare yatay çevrilir, sayaç düz okunur). Kameranın karesinde sayaç okunur görünmeli. Sonra **telefonla ekranın fotoğrafını çek**: fotoğrafta iki sayı görünür.
+1. **Kurulum:** Pencerenin solunda büyük beyaz bir kare, sağında kameranın canlı önizlemesi var. Aynayı, beyaz kare önizlemede belirgin görünene kadar ayarla. Kare önizlemenin tamamını kaplamasın (aşağıdaki pozlama notu). Hazır olunca **Space**.
+2. **Kalibrasyon (~3 s):** Kare siyah → beyaz → siyah olur. Araç kamera karelerinin fark haritasından beyaza dönen bölgeyi (ROI) bulur ve siyah/beyaz parlaklık seviyelerini ölçer. Önizleme bu sırada kapanır: canlı önizleme de kameranın görüş alanında olduğundan bir gecikme sonra kendisi de yanıp söner ve ölçümü bozardı. Bulunan ROI sağ panelde **durağan bir görüntü üzerinde kırmızı çerçeveyle** gösterilir.
+3. **Ölçüm:** Kare 40 kez (`--flashes`) siyah ↔ beyaz değişir; iki değişim arası rastgele 400–700 ms. Rastgelelik, değişimlerin 30 fps kameranın kare zamanlarına faz kilitlenmesini önler.
+4. **Yeniden kalibrasyon (~2 s):** siyah → beyaz; seviyelerin ölçüm boyunca ne kadar kaydığı raporlanır.
 
-`gecikme = canlı sayaç (sol) − kamera karesindeki sayaç (sağ)`
+Toplam ~30 s sürer; pencere önde ve görünür kalmalı.
 
-10–20 fotoğraf çek; ortalama, en küçük ve en büyük değeri olcumler.md'ye yaz. DSHOW ve MSMF ayrı ayrı. `q` veya `Esc` ile çık; araç çıkışta istatistikleri yazar.
+**Nasıl ölçüyor:**
+- **Değişim zamanı:** `imshow` + `waitKey` döndükten hemen sonraki `perf_counter`. Ekranın kendi gecikmesi ölçümün içinde kalır; counter moduyla aynı büyüklük ölçülür.
+- **Algılama:** Her karede ROI'nin ortalama parlaklığı siyah = 0, beyaz = 1 olacak şekilde normalize edilir. Değişimden sonra 0,5'i doğru yönde geçen ilk karenin varış zamanı − değişim zamanı = bir ölçüm. Sonuç kare nicemlemesi yüzünden en fazla bir kare süresi (30 fps'te ~33 ms) kadar dağılır; ortalama bunu yarım kareye indirir.
+- **Kenarlar ayrı:** yükselen (siyah → beyaz) ve düşen (beyaz → siyah) ayrı raporlanır; ekranın iki yöndeki tepki süresi farklı olabilir.
+- Önceki değişim kamerada henüz görünmeden yenisi gelirse o değişim "not settled" diye atlanır; değişimden sonra eşik geçilmezse "no crossing".
 
-**Bu sonuç ne içerir:** kamera pozlaması + aktarım + yakalama + çizim + ekran gecikmesi. Ses yolunda ekran yok; bu yüzden sonuç kamera gecikmesinin **üst sınırıdır**. Ekran gecikmesi ekranın yenileme hızına bağlı olduğu için tabloda "Ekran Hz" sütunu var.
+**Pozlama notu:** Otomatik pozlama, görüş alanının büyük kısmı birden parlayınca tepki verebilir. Bu yüzden yanıp sönen alan kamera karesinin tamamını kaplamamalı; ROI'ye göre normalize etmek kalan etkiyi karşılar. ROI karenin yarısından büyükse araç uyarır. Seviye kayması (yeniden kalibrasyon) %10'u geçerse yine uyarır: 0,5 eşiği seviyelerle birlikte kaymıştır.
 
-**Neden iki ayrı döngü:** Kamera kareleri ayrı bir thread'de okunur, sayaç ise çizim döngüsünün hızında güncellenir. Tek döngü olsaydı sayaç kamera hızında (30 fps'te ~33 ms adımlarla) değişirdi ve ölçüm o kadar kaba kalırdı.
-
-**Neden `timeBeginPeriod(1)`:** Windows'un varsayılan zamanlayıcı çözünürlüğü ~15,6 ms; `cv2.waitKey(1)` bu yüzden ~16 ms bekleyebilir ve sayaç kabalaşır. Araç çalıştığı sürece `winmm.timeBeginPeriod(1)` ister, çıkışta `timeEndPeriod(1)` ile geri verir. Windows 11, penceresi simge durumundaki veya görünmeyen süreçlerin bu isteğini yok sayabilir; ölçüm boyunca pencere önde ve görünür olmalı.
+**Rolling shutter notu:** Webcam satırları yukarıdan aşağı, yaklaşık bir kare süresi içinde okur. ROI karenin altındaysa ölçülen gecikme, üstündekine göre bir kare süresine kadar artabilir. Araç ROI'nin dikey konumunu (kare yüksekliğinin %'si olarak üst–alt) yazar; ölçümler arasında aynayı oynatma, karşılaştırma bu konumla geçerli kalır.
 
 **Beklenen çıktı (biçim):**
 ```
 OpenCV 5.0.0, backend DSHOW, 640x480 @ 30.00 fps (read back)
 Primary display refresh rate: … Hz
 Timer resolution: timeBeginPeriod(1) -> OK
-...
-Draw loop (counter update interval)
+Setup: aim the mirror until the white square is visible in the preview, then press Space.
+ROI: … % of the frame, bbox x=… y=… w=… h=… px, rows …-… % of the frame height; levels black …, white … (contrast …)
+
+Flash latency (frame arrival - change time)
+  rising  (black->white): n …/20, mean … ms, p50 …, min …, max …, std …
+  falling (white->black): n …/20, mean … ms, p50 …, min …, max …, std …
+Level drift over the run (% of contrast): black …, white …
+
+Draw loop (waitKey interval: resolution of the change times)
   intervals …, rate … Hz, mean … ms, p95 … ms, max … ms
 Camera frames (arrival interval in the reader thread)
   intervals …, rate … fps, mean … ms, p95 … ms, max … ms, failed reads 0
-Display frame time: … ms (… Hz). A draw-loop p95 above this means the counter skipped display frames.
+...
+Rows for docs/olcumler.md (fill in the note column):
+| DSHOW | - | 640x480 30 | … | yükselen | …/20 | … | … | … | … | … | …-… | … / … | OK | |
+| DSHOW | - | 640x480 30 | … | düşen | …/20 | … | … | … | … | … | …-… | … / … | OK | |
 ```
-Çizim döngüsünün ortalama ve p95 değerlerini de tabloya yaz. p95, ekranın bir kare süresinden (60 Hz'de 16,7 ms) küçükse sayaç her ekran yenilemesinde güncelleniyor demektir.
+İki satırı olcumler.md'deki "Kamera: cam-to-screen gecikmesi — flash modu" tablosuna yapıştır.
 
-**Ekran Hz:** Araç birincil ekranın yenileme hızını yazar. "unknown" derse: Ayarlar → Sistem → Ekran → Gelişmiş ekran → "Yenileme hızı seçin".
+"waitKey interval" değişim zamanlarının çözünürlüğüdür: `timeBeginPeriod(1)` tuttuysa ortalaması ~1–2 ms olmalı; ~16 ms ise tutmamıştır, "Not" sütununa yaz.
 
 **Sorun varsa:**
-- Fotoğrafta sayılar bulanık: telefonun pozlaması uzun. Parlaklığı artır, telefonda "spor" veya pro modda kısa enstantane (1/250 s veya daha kısa) seç. Okunamayan fotoğrafı atla, tahmin etme.
-- `timeBeginPeriod(1) -> error …`: çizim döngüsü istatistiğine bak; p95 ~16 ms civarındaysa zamanlayıcı ayarı tutmamıştır, "Not" sütununa yaz.
-- Çizim döngüsü p95'i ekran kare süresinden çok büyük: CPU güç modu veya arka planda yük; koşulları (Bölüm 1) kontrol et.
+- `ERROR: no region got brighter by 20 gray levels …`: kamera aynada beyaz kareyi görmüyor veya çok küçük görüyor. Aynayı ayarla, oda ışığını biraz azalt (kontrast artar). `--min-contrast` eşiği düşürür ama önce aynayı düzelt.
+- `ERROR: bright region too small …`: kare kamerada çok küçük; aynayı yaklaştır.
+- Çok sayıda "no crossing" veya std bir kare süresinden çok büyük: ROI yanlış bölgeye oturmuş olabilir (kırmızı çerçeveye bak) veya pozlama oynuyor (seviye kayması satırı).
+- Aradığın kamera değilse `--device`, backend için `--backend msmf --msmf-hw-transforms off`, çözünürlük için `--width 1280 --height 720`.
+
+#### 3.4.2 Çapraz kontrol: counter modu
+
+```powershell
+python -u tools\cam_latency.py --backend dshow --mirror
+```
+
+Pencerenin solunda büyük bir ms sayacı, sağında kameradan gelen canlı kare var (`--mirror` kareyi yatay çevirir, aynadaki sayaç düz okunur). **Telefonla ekranın fotoğrafını çek:** fotoğrafta iki sayı görünür.
+
+`gecikme = canlı sayaç (sol) − kamera karesindeki sayaç (sağ)`
+
+3–5 fotoğraf yeterli: amaç flash modunun sonucuyla aynı büyüklükte olduğunu doğrulamak. Aynayla kamera karesindeki rakamlar küçük kalır; okunamayan fotoğrafı atla, tahmin etme. `q` veya `Esc` ile çık; araç çıkışta çizim döngüsü istatistiğini yazar.
+
+**Neden iki ayrı döngü:** Kamera kareleri ayrı bir thread'de okunur, sayaç ise çizim döngüsünün hızında güncellenir. Tek döngü olsaydı sayaç kamera hızında (30 fps'te ~33 ms adımlarla) değişirdi ve ölçüm o kadar kaba kalırdı. Çizim döngüsü p95'i ekranın bir kare süresinden (60 Hz'de 16,7 ms) küçükse sayaç her ekran yenilemesinde güncelleniyor demektir.
+
+#### 3.4.3 Ortak notlar
+
+**Neden `timeBeginPeriod(1)`:** Windows'un varsayılan zamanlayıcı çözünürlüğü ~15,6 ms; `cv2.waitKey(1)` bu yüzden ~16 ms bekleyebilir: counter modunda sayaç kabalaşır, flash modunda değişim zamanları kabalaşır. Araç çalıştığı sürece `winmm.timeBeginPeriod(1)` ister, çıkışta `timeEndPeriod(1)` ile geri verir. Windows 11, penceresi simge durumundaki veya görünmeyen süreçlerin bu isteğini yok sayabilir; ölçüm boyunca pencere önde ve görünür olmalı.
+
+**Ekran Hz:** Araç birincil ekranın yenileme hızını yazar. "unknown" derse: Ayarlar → Sistem → Ekran → Gelişmiş ekran → "Yenileme hızı seçin".
 
 ---
 
