@@ -13,7 +13,8 @@ Her ölçüm oturumu için bir satır. Ölçümler prizde ve hep aynı güç mod
 
 | Tarih | Prizde mi | Windows güç modu | Ses iyileştirmeleri (hoparlör / mikrofon) | Loopback yöntemi (hoparlör+mikrofon / kablo) | Not |
 |---|---|---|---|---|---|
-| 2026-10-14 ~23:00 | evet | En iyi performans | - | - | Kamera ölçümleri (`camera_probe.py`); ışık ve telafi ayarı her satırda. Ham çıktı: `data\faz0\kamera.txt` (Emir'in makinesinde, git'e girmez). |
+| 2026-10-14 ~23:00 | evet | En iyi performans | - | - | Kamera oturumu 1 (`camera_probe.py`, çalıştırma 1–11); ışık ve telafi ayarı her satırda. Ham çıktı: `data\faz0\kamera.txt` (Emir'in makinesinde, git'e girmez). |
+| 2026-10-14 (oturum 1'den sonra) | evet | En iyi performans | - | - | Kamera oturumu 2 (`camera_probe.py` kopya kare sayacıyla, çalıştırma 12–16); telafi kapalı, oda + masa lambası. Ham çıktı: `data\faz0\kamera2.txt`. |
 
 ### Sistem
 
@@ -50,7 +51,7 @@ DirectShow pin "Yakala", 2026-10-14. Hiçbir modda 30 fps'in üstü yok; YUYV 12
 
 ### Kamera: sonda (`tools/camera_probe.py`)
 
-Satırları araç yazdırır; "Işık" ve "Not" elle doldurulur. HW dönüşümleri: MSMF için `--msmf-hw-transforms` (on = OpenCV varsayılanı); DSHOW'da yok (-). MSMF'de "gerçekleşen format" kameranın değil, OpenCV'nin çıkış formatıdır ([faz0.md](faz0.md) 3.3): `0x00000016` = 22 = `D3DFMT_X8R8G8B8`, yani `MFVideoFormat_RGB32`. "Benzersiz fps" ve "Kopya kare" (bir önceki kareyle bayt bayt aynı kareler) 2026-10-14 ölçümlerinden sonra eklendi; o satırlarda boş.
+Satırları araç yazdırır; "Işık" ve "Not" elle doldurulur. HW dönüşümleri: MSMF için `--msmf-hw-transforms` (on = OpenCV varsayılanı); DSHOW'da yok (-). MSMF'de "gerçekleşen format" kameranın değil, OpenCV'nin çıkış formatıdır ([faz0.md](faz0.md) 3.3): `0x00000016` = 22 = `D3DFMT_X8R8G8B8`, yani `MFVideoFormat_RGB32`. "Benzersiz fps" ve "Kopya kare" (bir önceki kareyle bayt bayt aynı kareler) oturum 1'den sonra eklendi; oturum 1 satırlarında boş.
 
 Telafi = kamera sürücüsündeki "Low Light Compensation" (DSHOW ayar penceresi, Camera Control sekmesi).
 
@@ -66,17 +67,28 @@ Telafi = kamera sürücüsündeki "Low Light Compensation" (DSHOW ayar penceresi
 | 9 | DSHOW | - | MJPG 640x480 30 | MJPG 640x480 30 | 1 → -1 | 2607 | 29.89 | 33.45 | 32.26 | 47.96 | 53.96 | | | oda + masa lambası | telafi kapalı |
 | 10 | MSMF | off | MJPG 640x480 30 | 0x00000016 640x480 30 | 1 → 1 | 904 | 29.99 | 33.35 | 32.08 | 51.47 | 84.32 | | | oda + masa lambası | telafi kapalı |
 | 11 | DSHOW | - | MJPG 640x480 30 | MJPG 640x480 30 | 1 → -1 | 2665 | 29.90 | 33.45 | 32.27 | 48.62 | 66.81 | | | yalnız oda ışığı (loş) | telafi kapalı |
+| | **Oturum 2** | | | | | | | | | | | | | | |
+| 12 | DSHOW | - | MJPG 640x480 30 | MJPG 640x480 30 | 1 → -1 | 2713 | 29.90 | 33.44 | 32.16 | 48.22 | 54.45 | 29.90 | 0 | oda + masa lambası | telafi kapalı |
+| 13 | MSMF | on | MJPG 640x480 30 | 0x00000016 640x480 30 | 1 → 1 | 2650 | 29.99 | 33.34 | 32.23 | 51.21 | 81.05 | 28.79 | 12 | oda + masa lambası | telafi kapalı |
+| 14 | MSMF | off | MJPG 640x480 30 | 0x00000016 640x480 30 | 1 → 1 | 947 | 29.99 | 33.34 | 32.07 | 50.80 | 86.23 | 28.79 | 12 | oda + masa lambası | telafi kapalı |
+| 15 | DSHOW | - | MJPG 1280x720 30 | MJPG 1280x720 30 | 1 → -1 | 3093 | 29.89 | 33.45 | 32.30 | 51.67 | 60.58 | 29.89 | 0 | oda + masa lambası | telafi kapalı |
+| 16 | MSMF | on | MJPG 1280x720 30 | 0x00000016 1280x720 30 | 1 → 1 | 2745 | 29.99 | 33.34 | 32.11 | 49.71 | 81.43 | 28.89 | 11 | oda + masa lambası | telafi kapalı |
+
+Oturum 2'de kopya kare sayacı 300 karenin içindeki sayıdır. Benzersiz aralık p50 / p95 (ms): 12: 32.16 / 48.22; 13: 32.32 / 51.24; 14: 32.21 / 50.85; 15: 32.30 / 51.67; 16: 32.20 / 50.34.
 
 Çalıştırma 8 (DSHOW, `--show-settings --warmup 30`) geçersiz: telafi ayarı ölçüm sırasında değiştirildi ve kamera yeniden başladı. Tabloya alınmadı.
 
-### Kamera — bulgular (2026-10-14, Emir)
+### Kamera — bulgular (2026-10-14, Emir; oturum 2 rakamlarıyla güncellendi)
 
 - Telafi açıkken kamera pozlamayı uzatıp fps'i düşürüyor: oda ışığında 15,6 fps (p50 64 ms), lambayla 20 fps (p50 49 ms). Format ve çözünürlükten bağımsız (YUY2 ve 720p de ~15-17 fps), yani sebep bant genişliği değil, pozlama.
-- Telafi kapalıyken (DSHOW, Camera Control sekmesi, Low Light Compensation) iki backend de gerçek 30 fps: DSHOW p50 32 / p95 48 / max 54 ms; MSMF HW off p50 32 / p95 51 / max 84 ms. Loş ışıkta da 29,9 fps.
-- MSMF düşük fps'te kareleri ikişer teslim ediyor: ortalama 30 fps ama p50 7 ms. fps sayısı tek başına yanıltıcı; aralık dağılımı şart.
+- Telafi kapalıyken (DSHOW, Camera Control sekmesi, Low Light Compensation) iki backend de gerçek 30 fps:
+  - DSHOW: 29,9 fps, kopya kare 0; 640×480'de p50 32 / p95 48 / max 54 ms (oturum 2: 32,2 / 48,2 / 54,5), 1280×720'de p50 32,3 / p95 51,7 / max 60,6 ms. Loş ışıkta da 29,9 fps.
+  - MSMF (HW on ve off, 640×480 ve 1280×720): ortalama 29,99 fps, ama 300 karenin 11–12'si bir öncekinin kopyası; benzersiz fps 28,8–28,9. Benzersiz aralık p50 32,2–32,3 / p95 50,3–51,2 ms; max 81–86 ms (DSHOW'da 54–61 ms).
+- MSMF HW on, telafi açıkken (çalıştırma 2 ve 6) kareleri ikişer teslim etti: ortalama 30 fps ama p50 7 ms. fps sayısı tek başına yanıltıcı; aralık dağılımı şart. Telafi kapalıyken (oturum 2) HW on'da da bu desen yok (p50 32 ms).
 - BUFFERSIZE iki backend'de de uygulanmıyor (DSHOW get -1, MSMF 1; set False). Kaynak koddan beklenen.
-- MSMF HW transforms off açılışı 2,9 s'den ~1 s'ye indiriyor. DSHOW açılışı ~2,6-3,2 s.
-- MSMF 1280x720'de 30 fps verdi; yani MJPG seçti.
+- MSMF HW transforms off açılışı ~2,7–2,9 s'den ~0,9–1,2 s'ye indiriyor. DSHOW açılışı 2,2–3,2 s; sürenin çoğu `set()` çağrılarında (1,5–2,4 s), constructor 0,6–1,0 s.
+- MSMF 1280×720'de oturum 1'de muhtemelen MJPG seçti (çıkarım: aralık deseni ~15 fps'i gösteriyor, YUYV 720p sınırı 10 fps). Oturum 2 kesinleştiriyor: benzersiz fps 28,89, YUYV 720p'nin 10 fps sınırının çok üstünde, yani MJPG.
+- Not: telafi kapalıyken MSMF yalnız HW off ile ölçüldü (oturum 1, çalıştırma 10); oturum 2'de HW on ve off ikisi de var.
 
 Backend seçimi henüz yok; cam-to-screen gecikmesi (`cam_latency.py`) ölçüldükten sonra.
 
