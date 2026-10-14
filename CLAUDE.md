@@ -34,7 +34,7 @@ scripts/
 tools/                  standalone measurement scripts (one file each, argparse,
                         no imports from src/theremin); run guide: docs/faz0.md
   camera_probe.py       camera format/fps/buffer readback, open time, frame intervals
-  cam_latency.py        ms counter next to the camera frame (cam-to-screen latency)
+  cam_latency.py        cam-to-screen latency: automatic flash mode, ms counter mode
   audio_probe.py        WASAPI latency, underflows, loopback click round trip
 tests/                  unittest, hardware-free (python -m unittest discover -s tests)
 docs/                   design documents (Turkish); faz0.md = Phase 0 run guide

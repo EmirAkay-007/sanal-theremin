@@ -14,6 +14,7 @@ import importlib.util
 import io
 import os
 import subprocess
+import time
 import sys
 import unittest
 from pathlib import Path
@@ -264,3 +265,140 @@ class TestLoopbackBookkeeping(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFlashDetection(unittest.TestCase):
+    """Flash mode of cam_latency.py on synthetic data."""
+
+    def test_finds_known_latency_within_one_frame(self):
+        # 30 fps camera with jitter, 10 ms exposure, known latency 70 ms
+        # (display + exposure end + transfer). A frame's ROI level is the
+        # fraction of its exposure window during which the screen was white.
+        rng = np.random.default_rng(3)
+        T, exposure, latency = 1 / 30, 0.010, 0.070
+        gaps = cam_latency.change_intervals(40, 0.4, 0.7, seed=1)
+        changes, t, white = [], 1.0, False
+        for g in gaps:
+            white = not white
+            changes.append((t, +1 if white else -1))
+            t += g
+        end_t = t
+        frame_end = np.arange(0.0, end_t + 1, T) + rng.uniform(0, 0.002, size=int((end_t + 1) / T) + 1)
+        change_t = np.array([c[0] for c in changes])
+
+        def white_fraction(t0, t1):
+            # screen (as the sensor sees it) is white between change i (rising) and i+1
+            ts = np.linspace(t0, t1, 50)
+            idx = np.searchsorted(change_t + latency - 0.004, ts) - 1  # 4 ms transfer after exposure end
+            return float(np.mean([(i >= 0 and changes[i][1] > 0) for i in idx]))
+
+        level = np.array([white_fraction(e - exposure, e) for e in frame_end])
+        arrival = frame_end + 0.004
+        results = cam_latency.detect_edges(changes, arrival, level, end_t)
+        lat = [r["latency"] for r in results]
+        self.assertTrue(all(x is not None for x in lat))
+        for x in lat:
+            self.assertGreaterEqual(x, latency - 1e-9)
+            self.assertLessEqual(x, latency + T + exposure)
+        for d in (+1, -1):
+            st = cam_latency.edge_stats([r["latency"] for r in results if r["direction"] == d])
+            self.assertEqual(st["n"], 20)
+            self.assertLess(abs(st["mean_ms"] / 1000 - latency), T)
+
+    def test_unsettled_change_is_skipped(self):
+        changes = [(1.0, +1), (1.02, -1)]
+        frame_t = [0.9, 1.01, 1.05, 1.1]
+        level = [0.0, 0.0, 1.0, 1.0]  # second change arrives before the first one is visible
+        r = cam_latency.detect_edges(changes, frame_t, level, 2.0)
+        self.assertIsNone(r[0]["latency"])
+        self.assertEqual(r[0]["reason"], "no crossing")
+        self.assertEqual(r[1]["reason"], "not settled")
+
+    def test_find_roi_locates_flash_area(self):
+        rng = np.random.default_rng(0)
+        black = 20 + rng.normal(0, 2, (120, 160))
+        white = black + rng.normal(0, 2, (120, 160))
+        white[30:80, 40:100] += 150
+        roi = cam_latency.find_roi(black, white, 20)
+        x, y, w, h = roi["bbox"]
+        self.assertTrue(40 <= x <= 42 and 30 <= y <= 32, roi["bbox"])
+        self.assertTrue(56 <= w <= 60 and 46 <= h <= 50, roi["bbox"])
+        self.assertAlmostEqual(roi["top_pct"], 100 * y / 120)
+        self.assertGreater(roi["contrast"], 140)
+
+    def test_find_roi_rejects_low_contrast(self):
+        rng = np.random.default_rng(0)
+        black = 20 + rng.normal(0, 2, (120, 160))
+        white = black.copy()
+        white[30:80, 40:100] += 8
+        with self.assertRaises(cam_latency.RoiError):
+            cam_latency.find_roi(black, white, 20)
+
+    def test_flash_args(self):
+        a = cam_latency.parse_args(["--backend", "dshow", "--mode", "flash"])
+        self.assertEqual((a.mode, a.flashes, a.interval_min, a.interval_max), ("flash", 40, 0.4, 0.7))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            cam_latency.parse_args(["--backend", "dshow", "--interval-min", "0.8", "--interval-max", "0.5"])
+        self.assertEqual(cam_latency.parse_args(["--backend", "dshow"]).mode, "counter")
+
+
+class FakeScreenCamera:
+    """Camera that films the flash window: each frame shows what imshow drew
+    `latency` seconds before the frame is returned. Stands in for the mirror
+    setup so run_flash can be exercised end to end without hardware."""
+
+    def __init__(self, latency, fps=30.0):
+        self.latency = latency
+        self.period = 1.0 / fps
+        self.shown: list[tuple[float, bool]] = [(0.0, False)]
+        self.next_t = time.perf_counter()
+
+    def imshow(self, name, canvas):
+        self.shown.append((time.perf_counter(), bool(canvas[0, 0, 0] > 127)))
+
+    def read(self):
+        self.next_t += self.period
+        wait = self.next_t - time.perf_counter()
+        if wait > 0:
+            time.sleep(wait)
+        seen = time.perf_counter() - self.latency
+        white = [w for t, w in self.shown if t <= seen][-1]
+        frame = np.full((480, 640, 3), 30, dtype=np.uint8)
+        frame[100:300, 200:400] = 220 if white else 30
+        return True, frame
+
+    def release(self):
+        pass
+
+
+class TestFlashEndToEnd(unittest.TestCase):
+    def test_run_flash_with_fake_screen_camera(self):
+        import cv2
+        from unittest import mock
+        cam = FakeScreenCamera(latency=0.08)
+        keys = iter([ord(" ")])  # Space ends the setup phase; waitKey(1) blocks ~1 ms like the real one
+        args = cam_latency.parse_args(["--backend", "dshow", "--mode", "flash", "--flashes", "10",
+                                       "--interval-min", "0.2", "--interval-max", "0.3",
+                                       "--calibration", "0.3", "--seed", "2"])
+        reader = cam_latency.CameraReader(cam, cv2)
+        with mock.patch.object(cv2, "imshow", cam.imshow), \
+             mock.patch.object(cv2, "waitKey", lambda ms: (time.sleep(0.001), next(keys, 255))[1]), \
+             mock.patch.object(cv2, "namedWindow", lambda *a: None), \
+             mock.patch.object(cv2, "getWindowProperty", lambda *a: 1.0), \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            reader.start()
+            try:
+                rc = cam_latency.run_flash(cv2, args, reader, "skipped", None)
+            finally:
+                reader.stop.set()
+                reader.join(timeout=2)
+        text = out.getvalue()
+        self.assertEqual(rc, 0, text)
+        rows = [line for line in text.splitlines() if line.startswith("| DSHOW")]
+        self.assertEqual(len(rows), 2, text)
+        for row in rows:
+            cells = [c.strip() for c in row.strip("|").split("|")]
+            mean_ms = float(cells[6])
+            # 80 ms latency + up to one 33 ms frame + a few ms of scheduling
+            self.assertGreaterEqual(mean_ms, 78, row)
+            self.assertLessEqual(mean_ms, 80 + 34 + 10, row)
