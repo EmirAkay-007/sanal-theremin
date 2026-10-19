@@ -16,6 +16,7 @@ Her ölçüm oturumu için bir satır. Ölçümler prizde ve hep aynı güç mod
 | 2026-10-14 ~23:00 | evet | En iyi performans | - | - | Kamera oturumu 1 (`camera_probe.py`, çalıştırma 1–11); ışık ve telafi ayarı her satırda. Ham çıktı: `data\faz0\kamera.txt` (Emir'in makinesinde, git'e girmez). |
 | 2026-10-14 (oturum 1'den sonra) | evet | En iyi performans | - | - | Kamera oturumu 2 (`camera_probe.py` kopya kare sayacıyla, çalıştırma 12–16); telafi kapalı, oda + masa lambası. Ham çıktı: `data\faz0\kamera2.txt`. |
 | 2026-10-19 | evet | En iyi performans | kapalı (hoparlör + mikrofon; mikrofonda Voice Clarity dahil) | hoparlör + mikrofon | Oturum 3: kamera yeniden kontrolü, sahne parlaklığı testi, `cam_latency.py` (flash + counter), ses (`audio_probe.py`, 6 kombinasyon). Telafi 5 gün sonra hâlâ kapalıydı. Harici monitör 180 Hz, "Genişlet" modu; laptop kamerası monitöre bakıyor, mesafe 45–50 cm; ayna ve `--mirror` yok. Ses seviyesi ~50; şarj sırasında fan sesi vardı. Ham çıktı: `data\faz0\gecikme.txt`, `data\faz0\ses.txt`. |
+| 2026-10-19 (oturum 3 devamı) | | | | hoparlör + mikrofon | `audio_probe.py --test inout`, cihazlar [15] / [18]. Aynı oturumun devamı; koşullar ayrıca not edilmedi. Ham çıktı: `data\faz0\ses2.txt`. |
 
 ### Sistem
 
@@ -146,7 +147,9 @@ Flash modu için çapraz kontrol (3–5 fotoğraf). Gecikme = canlı sayaç − 
 2. Çalıştırma 2 (DSHOW 640×480, beyaz arka plan): kamera 29,93 fps; yükselen 70,4 (p50 70,7, maks 85,5) / düşen 68,3 (p50 67,5, maks 87,1), ortalama 69,4 ms; kayma −1,0 / −7,8.
 3. Çalıştırma 3 (MSMF HW off 640×480): 30,03 fps; yükselen 72,7 (maks 111,8) / düşen 73,7 (maks 111,7), ortalama 73,2 ms; kamera aralığı p95 63, maks 81 ms.
 4. Çalıştırma 4 (DSHOW 1280×720): 29,44 fps; yükselen 74,3 / düşen 68,8; beyaz kayması −10,9 (uyarı). Kayma iki kenarı ters yönde kaydırdığı için ortalama (71,6 ms) kullanılabilir.
-5. Çalıştırma 5 (counter, telefon fotoğrafı): 10 ölçümün ortalaması ≈ 67 ms. Flash yöntemiyle (69,4 ms) uyuşuyor; flash modu doğrulandı.
+5. Çalıştırma 5 (counter, telefon fotoğrafı): 10 ölçümün ortalaması ≈ 67 ms. Flash yöntemiyle (69,4 ms) uyuşuyor; flash modu doğrulandı. Ana sonuç flash modunun 69,4 ms'si; counter ölçümü onu destekleyen ama sınırda bir veri olarak kalır (kamera 26,90 fps, bir kez 1308 ms takılma). Olası sebepler:
+   - 1308 ms takılma: pencerenin monitöre sürüklendiği an (Windows taşıma sırasında pencerenin çizim döngüsünü durdurur). Fotoğraflar sonra çekildi.
+   - 26,9 fps: counter modunda soldaki büyük alan hep siyah; sahneyi karartıp kamerayı zaman zaman 20 fps'e düşürmüş olabilir (sahne parlaklığı bulgusu).
 
 Özet: kamera + ekran ≈ 69 ms (DSHOW 640×480, 180 Hz monitör). DSHOW ile MSMF ortalamada yakın (69 / 73 ms), ama MSMF'nin en kötü durumu ~25 ms daha uzun (112 / 87 ms); bu kopya kare bulgusuyla uyumlu. 720p'nin gecikme maliyeti ~2 ms, belirsizlik içinde. Backend kararı Faz 0 özetinde verilecek; eğilim DSHOW.
 
@@ -168,13 +171,13 @@ Oturum 3 (2026-10-19): çıkış [15] Realtek hoparlör, giriş [18] Intel SST m
 ### Ses — bulgular (Oturum 3, 2026-10-19, Emir)
 
 - Shared: bildirilen giriş+çıkış (46,7 / 49,3 / 54,7 ms) ile ölçülen gidiş-dönüş (52,3 / 58,2 / 61,3 ms) arasında 5,6 / 8,9 / 6,6 ms fark var (hava + dönüştürücüler). Tutarlı. Yalnız-çıkış testinde `stream.latency` her blokta 22,0 ms.
-- Exclusive: yalnız-çıkış `stream.latency` 5,7 / 8,3 / 13,7 ms, ama duplex gidiş-dönüş 130 / 134 / 140 ms (shared'dan 76–79 ms yavaş). Ayrıca tıklar test ortasında ~2 ms sıçradı (iki ayrı cihazın saat hizalaması). Hipotez: ek gecikme giriş tarafından geliyor (Intel SST exclusive yolu ya da PortAudio'nun iki exclusive cihazı eşzamanlamak için eklediği tampon).
+- Exclusive: yalnız-çıkış `stream.latency` 5,7 / 8,3 / 13,7 ms, ama duplex gidiş-dönüş 130 / 134 / 140 ms (shared'dan 76–79 ms yavaş). Ayrıca tıklar test ortasında ~2 ms sıçradı (iki ayrı cihazın saat hizalaması). ~~Hipotez: ek gecikme giriş tarafından geliyor (Intel SST exclusive yolu ya da PortAudio'nun iki exclusive cihazı eşzamanlamak için eklediği tampon).~~ **Yanlışlandı** (`--test inout`, aşağıda): giriş exclusive yalnız +0,9 / +1,8 ms ekliyor; ek gecikme duplex stream'in exclusive çıkış yolundan geliyor.
 - Underflow hiçbir kombinasyonda yok (callback yalnız sessizlik üretiyordu).
-- Uygulama mikrofon kullanmıyor; bize yalnızca **çıkış** gecikmesi lazım. Gidiş-dönüş, mikrofonun gecikmesini de içerdiği için exclusive çıkışın avantajını gizliyor olabilir. Sonraki ölçüm: giriş ve çıkış modu ayrı (aşağıdaki tablo, [faz0.md](faz0.md) 4.5).
+- Uygulama mikrofon kullanmıyor; bize yalnızca **çıkış** gecikmesi lazım. Gidiş-dönüş, mikrofonun gecikmesini de içerdiği için exclusive çıkışın avantajını gizliyor olabilir. Bu yüzden giriş ve çıkış modu ayrı ölçüldü (aşağıda, `--test inout`).
 - Şarj sırasında fan sesi vardı. Etkisi yok: tüm tıklarda peak/noise 38–39 dB, std 0–1 ms.
 - Örnekleme hızı 48000 Hz olarak kesinleşti (karar 9, [kararlar.md](kararlar.md)).
 
-Ham veride (Claude, 2026-10-19; yorum değil): exclusive duplex stream'i giriş için 21,33 ms (1024 kare), çıkış için 21,33 ms + blok bildiriyor; aynı blokların yalnız-çıkış exclusive stream'i 5,67 / 8,33 / 13,67 ms. Shared duplex'te çıkış = giriş + blok = yalnız-çıkış (22,00) + blok. Yani exclusive'de duplex stream'in çıkış tamponu yalnız-çıkış stream'ininkiyle aynı değil (fark bir bloktan çok büyük); `--test inout` iki değeri ve farklarını yan yana yazar.
+Ham veride (Claude, 2026-10-19; yorum değil): exclusive duplex stream'i giriş için 21,33 ms (1024 kare), çıkış için 21,33 ms + blok bildiriyor; aynı blokların yalnız-çıkış exclusive stream'i 5,67 / 8,33 / 13,67 ms. Shared duplex'te çıkış = giriş + blok = yalnız-çıkış (22,00) + blok. Yani exclusive'de duplex stream'in çıkış tamponu yalnız-çıkış stream'ininkiyle aynı değil (fark bir bloktan çok büyük); `--test inout` iki değeri ve farklarını yan yana yazar. `--test inout`'ta (çıkış exclusive, giriş shared) duplex çıkışı 34,67 / 37,33 ms bildirdi, yalnız-çıkış 5,67 / 8,33 ms: fark iki blokta da +29,00 ms. Bu kombinasyonun gidiş-dönüşü (137,23 / 140,01 ms), yukarıdaki iki taraf exclusive duplex'ten (130,00 / 134,04 ms) 6–7 ms uzun.
 
 ### Ses: giriş ve çıkış modu ayrı (`tools/audio_probe.py --test inout`)
 
@@ -182,19 +185,43 @@ Satırları araç yazdırır. Gidiş-dönüş: güvenilir tıkların ortalaması
 
 | Çıkış modu | Giriş modu | Örnekleme hızı | Blok | Gidiş-dönüş (ms) | Duplex bildirilen giriş / çıkış (ms) | Yalnız-çıkış `stream.latency` (ms) | Güvenilirlik | Not |
 |---|---|---|---|---|---|---|---|---|
-| shared | shared | | 128 | | | | | |
-| exclusive | shared | | 128 | | | | | |
-| shared | exclusive | | 128 | | | | | |
-| shared | shared | | 256 | | | | | |
-| exclusive | shared | | 256 | | | | | |
-| shared | exclusive | | 256 | | | | | |
+| shared | shared | 48000 | 128 | 55.64 (55.62-55.65) | 22.00 / 24.67 | 22.00 | 10/10, min 36.8 dB | |
+| exclusive | shared | 48000 | 128 | 137.23 (136.17-138.12) | 22.00 / 34.67 | 5.67 | 10/10, min 37.2 dB | NOTE çıktı (duplex çıkış − yalnız-çıkış = +29,00 ms). Duplex yolu, uygulama yolunu temsil etmez. 2. ve 9. tıkta ~+1 ms sıçrama. |
+| shared | exclusive | 48000 | 128 | 56.55 (55.15-57.15) | 21.33 / 24.67 | 22.00 | 10/10, min 37.6 dB | 4. tıktan itibaren +2,00 ms sıçrama |
+| shared | shared | 48000 | 256 | 56.98 (56.98-56.98) | 22.00 / 27.33 | 22.00 | 10/10, min 37.2 dB | |
+| exclusive | shared | 48000 | 256 | 140.01 (138.83-140.79) | 22.00 / 37.33 | 8.33 | 10/10, min 37.4 dB | NOTE çıktı (+29,00 ms). Duplex yolu, uygulama yolunu temsil etmez. 5. tıktan itibaren +1,96 ms sıçrama. |
+| shared | exclusive | 48000 | 256 | 58.82 (58.81-58.83) | 21.33 / 27.33 | 22.00 | 10/10, min 37.1 dB | |
 
 Farklar (ms; ± iki çalıştırmanın std'lerinin karesel toplamı). Exclusive çıkış kazancı = RT(çıkış sh, giriş sh) − RT(çıkış ex, giriş sh): pozitifse exclusive çıkış daha hızlı. Exclusive giriş farkı = RT(çıkış sh, giriş ex) − RT(çıkış sh, giriş sh): pozitifse exclusive giriş daha yavaş.
 
 | Blok | Exclusive çıkış kazancı (ms) | Exclusive giriş farkı (ms) | Not |
 |---|---|---|---|
-| 128 | | | |
-| 256 | | | |
+| 128 | -81.59 +- 0.53 | +0.90 +- 0.92 | Kazanç duplex yolunun; uygulama yolunu temsil etmez. |
+| 256 | -83.03 +- 0.96 | +1.84 +- 0.01 | Kazanç duplex yolunun; uygulama yolunu temsil etmez. |
+
+### Ses — giriş/çıkış ayrı bulguları (2026-10-19, Emir)
+
+- Giriş exclusive yalnız +0,9 / +1,8 ms ekliyor (blok 128 / 256). "130 ms giriş tarafından geliyor" hipotezi yanlıştı.
+- Çıkış exclusive (duplex içinde) +81,6 / +83,0 ms ekliyor ve NOTE çıktı: duplex çıkış 34,67 ms, yalnız-çıkış 5,67 ms (blok 128). Duplex, uygulamanın kullanacağı tek başına exclusive çıkış yolunu ölçmüyor. (çıkış ex, giriş sh) satırları "duplex yolu, uygulama yolunu temsil etmez" notuyla kaydedildi.
+- Tekrarlanabilirlik: aynı (sh, sh) ayarı Oturum 3'ün ilk ses ölçümünde 52,29 / 58,18 ms, şimdi 55,64 / 56,98 ms (blok 128 / 256). Ölçüm içi std ~0, ölçümler arası ~±3 ms.
+- Sonraki ölçüm: ayrı giriş ve çıkış stream'i (aşağıda, `--test split`).
+
+### Ses: ayrı giriş ve çıkış stream'i (`tools/audio_probe.py --test split`)
+
+Giriş [18] üzerinde shared InputStream (her çalıştırmada aynı), çıkış [15] üzerinde ayrı OutputStream (shared veya exclusive). Gidiş-dönüş, callback girişlerindeki `time.perf_counter()` ve kare indeksleriyle ölçülür; PortAudio'nun tahminleri hesaba girmez, yalnız yan yana yazılır. Mutlak değer yöntemin kendi ofsetini içerir; asıl sonuç fark. Yöntem: [faz0.md](faz0.md) 4.6.
+
+Çalıştırmalar (sıra sh, ex, sh, ex, sh, ex). "stream.latency / PortAudio": stream'in bildirdiği gecikme / time_info'daki DAC (çıkış) veya ADC (giriş) zamanından PortAudio'nun tahmini; ikisi de hesaba girmez.
+
+| Blok | # | Çıkış modu | Gidiş-dönüş ort. (min–maks) (ms) | Std (ms) | Güvenilirlik | Underflow / overflow | Çıkış stream.latency / PortAudio (ms) | Giriş stream.latency / PortAudio (ms) | Not |
+|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | |
+
+Blok başına. Mod: çalıştırma ortalamalarının ortalaması ± çalıştırmalar arası std (n). Kazanç ± standart hata: √(s_sh²/n_sh + s_ex²/n_ex). Yöntem ofseti = ayrı stream RT(çıkış sh) − aynı oturumdaki duplex (sh, sh) RT.
+
+| Blok | RT çıkış shared (ms) | RT çıkış exclusive (ms) | Exclusive çıkış kazancı RT(sh) − RT(ex) (ms) | Duplex (sh, sh) RT (ms) | Yöntem ofseti (ms) | Not |
+|---|---|---|---|---|---|---|
+| 128 | | | | | | |
+| 256 | | | | | | |
 
 ### LatencyMon (çıtırtı görülürse)
 

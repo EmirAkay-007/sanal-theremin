@@ -9,7 +9,7 @@ Araçlar `tools/` altında, her biri tek dosya ve `--help` ile tüm seçenekleri
 |---|---|
 | `tools/camera_probe.py` | İstenen/gerçekleşen format, çözünürlük, fps, BUFFERSIZE; açılma süresi; gerçek fps ve kare aralığı (ort., p95) |
 | `tools/cam_latency.py` | Cam-to-screen gecikmesi: flash modu (otomatik, ana yöntem) ve ekranda ms sayacı + telefon fotoğrafı (çapraz kontrol); çizim döngüsü aralığı, pencerenin bulunduğu ekranın Hz'i |
-| `tools/audio_probe.py` | WASAPI shared/exclusive × blok 128/256/512: `stream.latency`, underflow, loopback tık gidiş-dönüşü; `--test inout`: giriş ve çıkış modu ayrı, mod farkları |
+| `tools/audio_probe.py` | WASAPI shared/exclusive × blok 128/256/512: `stream.latency`, underflow, loopback tık gidiş-dönüşü; `--test inout`: giriş ve çıkış modu ayrı, mod farkları; `--test split`: ayrı giriş ve çıkış stream'i, exclusive çıkış kazancı |
 
 Örnek çıktılardaki `…` yerleri senin ölçümünle dolacak; buradaki örnekler yalnızca çıktının biçimini gösterir, rakam değildir.
 
@@ -391,7 +391,7 @@ Son bölümdeki satırları olcumler.md'deki ses tablosuna yapıştır.
 **Sorun varsa:**
 - `[… ] exclusive …: FAILED: …`: 4.2'deki exclusive izni kapalı veya cihaz exclusive modda bu biçimi desteklemiyor. Hata metnini "Not" sütununa yaz.
 - Loopback `FAILED` ve mesajda örnekleme hızı geçiyor: hoparlör ve mikrofonun varsayılan biçimleri farklı (4.2).
-- Tıklar "unreliable": ses seviyesini artır (tık −12 dBFS'te; `--click-level` en fazla −6 dBFS), ses iyileştirmelerinin ikisinde de kapalı olduğunu kontrol et (4.3), odadaki gürültüyü azalt. Hâlâ tutarsızsa **yedek yönteme** (4.6) geç.
+- Tıklar "unreliable": ses seviyesini artır (tık −12 dBFS'te; `--click-level` en fazla −6 dBFS), ses iyileştirmelerinin ikisinde de kapalı olduğunu kontrol et (4.3), odadaki gürültüyü azalt. Hâlâ tutarsızsa **yedek yönteme** (4.7) geç.
 - Mikrofon çok kanallıysa (dizi mikrofon) ve tık tespit edilmiyorsa `--input-channel 1` dene.
 
 ### 4.5 Giriş ve çıkış modu ayrı: `--test inout`
@@ -435,7 +435,71 @@ Rows for docs/olcumler.md (differences):
 ```
 İki satır grubunu olcumler.md'deki "Ses: giriş ve çıkış modu ayrı" tablolarına yapıştır.
 
-### 4.6 Yedek loopback yöntemi: kablo (TRRS ayırıcı)
+**Oturum 3 sonucu:** (çıkış ex, giriş sh) satırlarında NOTE çıktı: duplex çıkış 34,67 ms, yalnız-çıkış 5,67 ms (blok 128). Duplex stream uygulamanın kullanacağı exclusive çıkış yolunu ölçmüyor; çıkış kazancı için 4.6'daki ayrı stream yöntemi kullanılır.
+
+### 4.6 Ayrı giriş ve çıkış stream'i: `--test split`
+
+**Neden:** `--test inout`'ta exclusive çıkışlı duplex stream çıkış için 34,67 ms bildirdi, tek başına exclusive çıkış stream'i 5,67 ms (blok 128). Duplex, uygulamanın kullanacağı yolu ölçmüyor. Bu test uygulamanın kullanacağı stream'i (tek başına bir OutputStream) ölçer; mikrofon ayrı bir InputStream'le dinlenir.
+
+```powershell
+python -u tools\audio_probe.py --test split --output-device 15 --input-device 18 | Tee-Object -Append data\faz0\ses3.txt
+```
+
+Varsayılan: bloklar 128 ve 256; her blokta çıkış modları sırayla shared, exclusive, shared, exclusive, shared, exclusive (`--runs 3`), çalıştırma başına 10 tık; blok sonunda bir duplex (shared / shared) kontrol ölçümü. Bir çalıştırma, stream'lerin açılış süresi hariç ~13 s sürer.
+
+**Nasıl ölçüyor:**
+- Giriş [18] üzerinde **shared** InputStream, her çalıştırmada aynı. Çıkış [15] üzerinde ayrı bir OutputStream, shared veya exclusive. Blok boyutu iki stream'de aynı.
+- İki stream'in ortak örnek saati yok. İkisi de `time.perf_counter()` saatine bağlanır: her callback girişinde `perf_counter()` değeri ve o bloğun ilk karesinin indeksi saklanır. Callback'ler yalnız önceden ayrılmış dizilere yazar.
+- **Bir karenin zamanı:** tıkın çevresindeki ±`--fit-window` (1 s) içindeki callback'lere en küçük kareler doğrusu `zaman = a + b · kare indeksi` uydurulur; doğrunun o karedeki değeri o karenin zamanıdır. Neden doğru: callback'ler zamanlayıcı yüzünden tek tek geç kalır (jitter); yüzlerce callback üzerinden doğru bu dalgalanmayı ortalar. Eğim `b`, cihaz saati ile `perf_counter` arasındaki küçük hız farkını (ppm) karşılar; pencere yerel olduğu için yavaş kaymaları da.
+- **Gidiş-dönüş** = zaman(tıkın bulunduğu giriş karesi) − zaman(tıkın başladığı çıkış karesi). Tık girişte çapraz korelasyonla aranır; güvenilirlik eşiği yine 18 dB.
+- İlk 0,5 s'nin callback'leri doğruya katılmaz: stream açılırken PortAudio tamponu hızlı bir callback patlamasıyla doldurur. İlk tık 1,5 s'de.
+- PortAudio'nun gecikme tahminleri (`stream.latency`, time_info'daki DAC/ADC zamanları) **hesaba girmez**; yalnız karşılaştırma için yan yana yazılır (`printed only, not used`).
+
+**Mutlak değer ve fark:** Ölçülen gidiş-dönüş = çıkış gecikmesi (callback'ten hoparlöre) + hava + giriş tarafı + zaman damgası kuralının ofseti (ör. giriş callback'i bloğun son karesi alındıktan sonra gelir). Giriş tarafı ve kural her çalıştırmada aynı; bu yüzden asıl sonuç fark:
+
+`exclusive çıkış kazancı = RT(çıkış sh) − RT(çıkış ex)`
+
+Çıkış gecikmesi callback girişinden ölçüldüğü için callback'lerin ortalama geç kalması da kazancın içindedir. Bu, uygulamanın gerçekten yaşayacağı farktır: ses, callback'in çalıştığı andan hoparlöre kadar geçen sürede gecikir.
+
+**Tekrar ve belirsizlik:** Ölçümler arası ~±3 ms değişkenlik (olcumler.md, giriş/çıkış ayrı bulguları) yüzünden her çıkış modu 3 kez, sıra değişerek ölçülür. Rapor:
+- çalıştırma başına ortalama,
+- mod başına çalıştırma ortalamalarının ortalaması ± çalıştırmalar arası std,
+- kazanç ± standart hata: √(s_sh²/n_sh + s_ex²/n_ex); s = çalıştırmalar arası std, n = çalıştırma sayısı.
+
+**Yöntem kontrolü:** Her blokta ayrı stream RT(çıkış sh) ile aynı oturumdaki duplex (sh, sh) gidiş-dönüşü yan yana yazılır; aradaki fark yöntemin kendi ofsetidir. Duplex tek çalıştırma olduğu için o da ±3 ms oynayabilir. `--no-duplex-check` bu ölçümü atlar.
+
+**Beklenen çıktı (biçim):**
+```
+[split   ] block 128 run 1/6 out shared    in shared: underflow 0, overflow 0
+           stream.latency out … ms, in … ms; PortAudio DAC/ADC estimate out … ms, in … ms (printed only, not used)
+           callback jitter around the time line: out std … max … ms, in std … max … ms; output vs input clock … ppm
+           click  1:    … ms   peak/noise  … dB
+           ...
+[split   ] block 128 run 2/6 out exclusive in shared: …
+...
+[duplex  ] block 128 out shared    in shared   : round trip … ms (std …, reliable 10/10)
+
+Separate streams, per block (ms; mode: mean of run means +- their std, n runs)
+  block 128 out shared   : … +- … (n 3; runs …, …, …)
+  block 128 out exclusive: … +- … (n 3; runs …, …, …)
+  block 128: exclusive output gain = RT(out sh) - RT(out ex) = +… +- … (standard error)
+  block 128: method check: split RT(out sh) … - duplex RT(sh,sh) … = … (offset of the method)
+
+Rows for docs/olcumler.md (runs):
+| 128 | 1 | shared | … (…-…) | … | 10/10, min … dB | 0 / 0 | … / … | … / … | |
+Rows for docs/olcumler.md (per block):
+| 128 | … +- … (n 3) | … +- … (n 3) | +… +- … | … | … | |
+```
+İki satır grubunu olcumler.md'deki "Ses: ayrı giriş ve çıkış stream'i" tablolarına yapıştır.
+
+**Çıktıyı okurken:**
+- Kazanç pozitifse exclusive çıkış shared'dan o kadar ms hızlı. Standart hatadan küçük bir kazanç anlamlı sayılmaz.
+- `callback jitter`: callback girişlerinin uydurulan doğrudan sapması (std ve en büyük). Shared'da callback'ler WASAPI periyodu içinde toplu çağrıldığı için daha büyük olması beklenir.
+- `output vs input clock … ppm`: iki cihazın saat farkı. Birkaç on ppm beklenir (kristal toleransı).
+- Underflow veya overflow 0 değilse o çalıştırmada kare–zaman ilişkisi kaymış olabilir; "Not" sütununa yaz ve testi tekrarla.
+- Bir çalıştırma açılamazsa (`[split   ] …: FAILED: …`) araç başka yönteme geçmez; hata metni olduğu gibi yazılır, o mod eksik kalır. Hata metnini thread'e ilet.
+
+### 4.7 Yedek loopback yöntemi: kablo (TRRS ayırıcı)
 
 Hoparlör + mikrofon ile tık tespiti tutarsız çıkarsa (çok sayıda "unreliable", büyük yayılma) bu yönteme geçilir. G15'te tek 3,5 mm kombo jak var; bu yüzden bir **TRRS ayırıcı** (tek erkek TRRS → dişi kulaklık + dişi mikrofon) ve bir **3,5 mm erkek-erkek kablo** gerekir.
 

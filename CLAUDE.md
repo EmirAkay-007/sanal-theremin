@@ -36,7 +36,8 @@ tools/                  standalone measurement scripts (one file each, argparse,
   camera_probe.py       camera format/fps/buffer readback, open time, frame intervals
   cam_latency.py        cam-to-screen latency: automatic flash mode, ms counter mode
   audio_probe.py        WASAPI latency, underflows, loopback click round trip,
-                        separate input/output modes (--test inout)
+                        separate input/output modes (--test inout),
+                        separate input and output streams (--test split)
 tests/                  unittest, hardware-free (python -m unittest discover -s tests)
 docs/                   design documents (Turkish); faz0.md = Phase 0 run guide
 ```
