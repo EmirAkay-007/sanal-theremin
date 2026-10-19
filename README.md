@@ -19,8 +19,11 @@ DSHOW camera backend at 640x480 ([`docs/kararlar.md`](docs/kararlar.md)).
 
 Phase 1 so far: the pure DSP core and mapping (`src/theremin/`), a camera
 simulation, and an offline renderer that writes a WAV and a spectrogram
-without a sound card (`python tools/render_offline.py scenario`). The live
-audio stream and the mouse interface come next.
+without a sound card (`python tools/render_offline.py scenario`), and the
+real-time audio engine (`theremin.audio.engine`, a sounddevice stream around
+the DSP core) with a headless probe for lost blocks and callback timing
+(`tools/engine_probe.py`, run guide in [`docs/faz1.md`](docs/faz1.md)). The
+mouse interface comes next.
 
 | Phase | Scope |
 |---|---|
@@ -70,5 +73,6 @@ source .venv/bin/activate
 Design documents are in Turkish, under [`docs/`](docs/):
 [research and architecture](docs/arge.md),
 [Phase 0/1 plan](docs/plan-faz0-faz1.md),
+[Phase 1 run guide](docs/faz1.md),
 [decision log](docs/kararlar.md),
 [measurements](docs/olcumler.md).
