@@ -58,16 +58,23 @@ def spectrogram_png(
     fs: int,
     segments: list[sim.Segment],
     f_max_hz: float = 2000.0,
-    floor_db: float = -100.0,
+    range_db: float = 60.0,
 ) -> None:
-    """Spectrogram 0..f_max_hz (top) and output level in dBFS (bottom strip)."""
+    """Spectrogram 0..f_max_hz (top, with a dB colour legend) and output level (bottom strip).
+
+    The colour scale spans range_db below the loudest bin (rounded up to
+    10 dB); quieter content is black. A wider range makes onsets ~50 dB
+    below the tone show up as vertical lines that are not audible.
+    """
     import cv2  # only needed for the PNG
 
     hop = 256
     times, freqs, s_db = analysis.stft_db(x, fs, n_fft=4096, hop=hop)
     keep = freqs <= f_max_hz
     s = s_db[keep][::-1]  # low frequencies at the bottom
-    norm = np.clip((s - floor_db) / (0.0 - floor_db), 0.0, 1.0)
+    top_db = math.ceil(float(s.max()) / 10.0) * 10.0
+    floor_db = top_db - range_db
+    norm = np.clip((s - floor_db) / range_db, 0.0, 1.0)
     spec_h = 600
     width = s.shape[1]
     img8 = (norm * 255).astype(np.uint8)
@@ -92,29 +99,52 @@ def spectrogram_png(
     ], axis=1).astype(np.int32)
     cv2.polylines(level, [pts], False, (80, 220, 80), 1)
 
-    img = np.vstack([spec, level])
     for kHz_line in range(500, int(f_max_hz), 500):
         y = int(spec_h * (1 - kHz_line / f_max_hz))
-        cv2.putText(img, f"{kHz_line} Hz", (4, y), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (200, 200, 200), 1)
+        cv2.putText(spec, f"{kHz_line} Hz", (4, y), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (200, 200, 200), 1)
     px_per_s = width / (len(x) / fs)
     for i, seg in enumerate(segments):
         xpix = int(seg.start * px_per_s)
-        cv2.line(img, (xpix, 0), (xpix, img.shape[0] - 1), (255, 255, 255), 1)
-        cv2.putText(img, str(i + 1), (xpix + 3, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+        for panel in (spec, level):
+            cv2.line(panel, (xpix, 0), (xpix, panel.shape[0] - 1), (255, 255, 255), 1)
+        cv2.putText(spec, str(i + 1), (xpix + 3, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+
+    # Colour legend right of the spectrogram: dBFS of a sine in one bin.
+    legend_w, bar_w, margin = 110, 18, 12
+    legend = np.full((spec_h, legend_w, 3), 24, np.uint8)
+    bar_top, bar_bottom = margin + 14, spec_h - margin
+    ramp = np.linspace(255, 0, bar_bottom - bar_top).astype(np.uint8)[:, None]
+    bar = cv2.applyColorMap(np.repeat(ramp, bar_w, axis=1), cv2.COLORMAP_INFERNO)
+    legend[bar_top:bar_bottom, margin:margin + bar_w] = bar
+    cv2.putText(legend, "dBFS", (margin, margin + 6), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 200), 1)
+    for k in range(int(range_db // 10) + 1):
+        db = top_db - 10 * k
+        y = bar_top + int(round((top_db - db) / range_db * (bar_bottom - bar_top - 1)))
+        cv2.line(legend, (margin + bar_w, y), (margin + bar_w + 4, y), (200, 200, 200), 1)
+        cv2.putText(legend, f"{db:.0f}", (margin + bar_w + 8, y + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (200, 200, 200), 1)
+    level_pad = np.full((level_h, legend_w, 3), 24, np.uint8)
+
+    img = np.vstack([np.hstack([spec, legend]), np.hstack([level, level_pad])])
     cv2.imwrite(str(path), img)
 
 
 def cmd_scenario(args: argparse.Namespace) -> int:
     pitch_map = PitchMap(octaves=args.octaves)
     volume_map = VolumeMap(dead_zone=args.dead_zone)
-    gate = HandGate(pitch_map, volume_map, hold_s=args.hold_ms / 1000)
+    gate = HandGate(
+        pitch_map,
+        volume_map,
+        hold_s=args.hold_ms / 1000,
+        release_tau_s=args.release_ms / 1000,
+        snap_level=args.snap_level,
+    )
     config = sim.SimConfig(
         pitch_noise_cents=sim.PESSIMISTIC_PITCH_NOISE_CENTS if args.pessimistic else args.pitch_noise_cents,
         volume_noise_db=args.volume_noise_db,
         vibrato=args.vibrato,
         seed=args.seed,
     )
-    segments = sim.default_scenario()
+    segments = sim.default_scenario(config, hold_s=args.hold_ms / 1000)
     duration = segments[-1].end
     timeline = sim.simulate_params(sim.scenario_source(segments), duration, config, gate)
     n_blocks = int(duration * SAMPLE_RATE / BLOCK_SIZE)
@@ -139,11 +169,11 @@ def cmd_scenario(args: argparse.Namespace) -> int:
     wav_path = out_dir / f"{args.name}.wav"
     png_path = out_dir / f"{args.name}.png"
     write_wav(wav_path, x, SAMPLE_RATE)
-    spectrogram_png(png_path, x, SAMPLE_RATE, segments)
+    spectrogram_png(png_path, x, SAMPLE_RATE, segments, range_db=args.spec_range_db)
 
     peak = float(np.max(np.abs(x)))
     print(f"Settings: glide {args.glide_ms} ms, attack {args.attack_ms} ms, release {args.release_ms} ms, "
-          f"hold {args.hold_ms} ms, dead zone {args.dead_zone:.3f}")
+          f"hold {args.hold_ms} ms, snap below {args.snap_level:.0%}, dead zone {args.dead_zone:.3f}")
     print(f"Pitch {2 ** pitch_map.log2f(0):.1f}-{pitch_map.f_max:.1f} Hz, peak level {volume_map.peak_dbfs} dBFS")
     print(f"Simulation: pitch noise {config.pitch_noise_cents} cent, volume noise {config.volume_noise_db} dB, "
           f"vibrato {'on' if config.vibrato else 'off'}, seed {config.seed}, {len(timeline)} camera frames")
@@ -154,7 +184,7 @@ def cmd_scenario(args: argparse.Namespace) -> int:
           f"(offline loop, not the audio callback)")
     print("Segments (numbers match the PNG):")
     for i, seg in enumerate(segments):
-        print(f"  {i + 1:2d}  {seg.start:6.2f}-{seg.end:6.2f} s  {seg.label}")
+        print(f"  {i + 1:2d}  {seg.start:6.3f}-{seg.end:6.3f} s  {seg.label}")
     print(f"Wrote {wav_path}")
     print(f"Wrote {png_path}")
     return 0
@@ -201,6 +231,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--attack-ms", type=float, default=10.0)
     s.add_argument("--release-ms", type=float, default=40.0)
     s.add_argument("--hold-ms", type=float, default=100.0)
+    s.add_argument("--snap-level", type=float, default=0.05,
+                   help="snap on return only below this share of the released level")
     s.add_argument("--octaves", type=float, default=3.0)
     s.add_argument("--dead-zone", type=float, default=VolumeMap().dead_zone)
     s.add_argument("--pitch-noise-cents", type=float, default=5.0)
@@ -210,6 +242,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--seed", type=int, default=1)
     s.add_argument("--out-dir", default=str(DEFAULT_OUT))
     s.add_argument("--name", default="scenario")
+    s.add_argument("--spec-range-db", type=float, default=60.0, help="spectrogram colour range")
     s.set_defaults(func=cmd_scenario)
 
     t = sub.add_parser("tau-table", help="glide tau vs vibrato and 30 Hz steps")
