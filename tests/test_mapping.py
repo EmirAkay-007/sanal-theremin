@@ -71,6 +71,17 @@ class TestHandGate(unittest.TestCase):
             t += dt
         return last
 
+    def test_state(self):
+        self.assertEqual(self.gate.state, "none")
+        self.gate.update(0.0, 0.5, 0.8)
+        self.assertEqual(self.gate.state, "present")
+        self.gate.update(0.05, None, None)
+        self.assertEqual(self.gate.state, "hold")
+        self.gate.update(0.2, None, None)
+        self.assertEqual(self.gate.state, "release")
+        self.gate.update(0.3, 0.5, 0.8)
+        self.assertEqual(self.gate.state, "present")
+
     def test_first_sighting_snaps(self):
         p = self.gate.update(0.0, 0.5, 0.8)
         self.assertEqual(p.snap_id, 1)

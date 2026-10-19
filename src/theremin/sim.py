@@ -250,6 +250,37 @@ def default_scenario(config: SimConfig = SimConfig(), hold_s: float = 0.100) -> 
     ]
 
 
+def tau_probe_scenario(pitch_map: PitchMap | None = None) -> list[Segment]:
+    """Short scenario (7 s) for comparing glide taus by ear (Phase 1 C, A/B and ABX).
+
+    The 6 Hz +-30 cent vibrato is part of the hand trajectory here, timed
+    from the start of the scenario, so every pass of an A/B or ABX run is
+    the same signal (CameraSim's own vibrato uses absolute time); run it
+    with SimConfig.vibrato off. The camera simulation adds the 30 Hz
+    sample-and-hold steps the glide has to smooth.
+    """
+    octaves = (pitch_map or PitchMap()).octaves
+    vib = 30.0 / (1200.0 * octaves)
+    v = 0.8
+    return [
+        Segment(0.0, 0.5, _const(0.5, 0.0), "hand down: silence"),
+        Segment(0.5, 2.5, lambda t: (0.5 + vib * math.sin(2.0 * math.pi * 6.0 * t), v),
+                "steady note, 6 Hz +-30 cent vibrato"),
+        Segment(2.5, 4.5, lambda t: (0.5 + t / 2.0 / octaves, v), "glissando up one octave in 2 s"),
+        Segment(4.5, 5.5, _jumps(0.4, 0.6, 0.25, v), "jumps of ~7 semitones every 0.25 s"),
+        Segment(5.5, 6.0, _lost, "hand lost 500 ms: release"),
+        Segment(6.0, 7.0, _const(0.3, v), "back elsewhere: snap + attack"),
+    ]
+
+
+def segment_at(segments: list[Segment], t: float) -> int | None:
+    """Index of the segment containing t, None outside the scenario."""
+    for i, seg in enumerate(segments):
+        if seg.start <= t < seg.end:
+            return i
+    return None
+
+
 def scenario_source(segments: list[Segment]) -> HandSource:
     def source(t: float) -> Hand:
         for seg in segments:
