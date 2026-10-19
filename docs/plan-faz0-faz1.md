@@ -380,6 +380,56 @@ istatistik thread'i ◀──── CallbackRing ──────────�
 - **2026-10-19, Emir:** beş çalıştırma × 10 dk yapıldı ([olcumler.md](olcumler.md) "Faz 1 B"). Underflow bayrağı hiç kalkmadı ama GIL yükünde (5 ms) bloklar kayboldu; ölçüt kayıp bloğa çevrildi, switch interval 1 ms oldu. `--reanalyze` sonucu olcumler.md'de; idle ve cpu geçti, gil 1 ms (5,7 blok) bilinen risk olarak kabul edildi.
 - **Faz 1-C ve Faz 3 için:** uygulama kapanışta kayıp blok ve olay özetini yazar (`summarize()` aynı hesabı veriyor).
 
+### 3.10 Faz 1 C uygulaması (`faz1/mouse-ui`, 2026-10-19)
+
+Kararlar [kararlar.md](kararlar.md) "Faz 1-C planı kararları"nda. Çalıştırma rehberi ve kulak testleri: [faz1.md](faz1.md) Bölüm 5. Aşağıdakiler uygulama ayrıntıları; karar değil, PR incelemesinde değiştirilebilir.
+
+**Modüller.**
+
+| Dosya | Görev |
+|---|---|
+| `tools/mouse_theremin.py` | OpenCV penceresi, çizim, tuşlar, ABX, canlı sayaçlar, kapanış özeti ve kayıt |
+| `src/theremin/control.py` | `ControlLoop` thread'i (el kaynağı → CameraSim → HandGate → `engine.set_params`), `MouseSource`, otomatik çalma programları, `AbxRun` |
+| `src/theremin/desktop.py` | İşletim sistemine özel tek yer: `GetCursorPos`, sağ tuş (`GetAsyncKeyState`), çalışma alanı (`SPI_GETWORKAREA`), `timeBeginPeriod(1)`; Windows dışında `None` / no-op |
+| `src/theremin/notes.py` | ASCII nota adları, en yakın nota + cent, yarım ton çizgileri |
+| `src/theremin/audio/report.py` | `engine_probe.py`'den taşınan rapor/kayıt fonksiyonları + küçük yükselmeler (Bölüm 6) + olay bağlamı (işaret, UI donması) |
+| `src/theremin/sim.py` (ek) | `tau_probe_scenario()` (7 s), `segment_at()` |
+
+Var olan kodda yalnızca iki küçük ek: `HandGate.state` (ekranda el durumu) ve `StatsCollector.origin` (ilk callback'in `perf_counter` zamanı; işaretleri aynı zaman eksenine koymak için). DSP'ye dokunulmadı.
+
+**Thread'ler ve veri akışı.**
+
+```
+UI thread (ana, ~60 Hz)                  kontrol thread'i                         ses thread'i (B, değişmedi)
+ imshow + waitKeyEx, tuşlar, çizim        her tikte:                               callback: params'ı bir kez oku
+ yayınlar (tek atama):                    el = fare ya da otomatik program        → render → halka
+   UiState(t_tik, görüntü dikdörtgeni,    [sim] CameraSim kare zamanlarında
+           yedek fare olayı)  ─────────▶  HandGate.update → engine.params ────▶   istatistik thread'i (B)
+   Settings (tuşlar)          ─────────▶  τ → Renderer.set_taus + gate.release_tau_s
+ okur: Status, renderer.log2f/amp,  ◀───  Status (el durumu, geçiş, segment)
+   collector (canlı LOST, 1 s'de bir)     kayıt: (t, Params), (t, τ'lar), notlar
+```
+
+- **Hızlar:** simülasyon kapalıyken kontrol 100 Hz (`--control-hz`); açıkken CameraSim'in kare zamanlarında uyanır (Faz 0 DSHOW aralık modeli, ~30 Hz), yani hedefler tam simüle karenin geldiği anda değişir. UI ~60 Hz (`waitKeyEx` + `timeBeginPeriod(1)`). Kontrol thread'i `time.sleep` ile bekler (Python 3.11+ Windows'ta yüksek çözünürlüklü zamanlayıcı).
+- **GIL:** OpenCV'nin Python bağlamaları her çağrıda GIL'i bırakıyor; UI karesinin Python kısmı küçük (bulutta `info_lines` ~0,04 ms, çizim ~0,4 ms, çoğu OpenCV/NumPy içinde; donanım ölçümü değil). Statik arka plan (nota ve dB çizgileri, tuş listesi) bir kez çizilip her karede `np.copyto` ile kopyalanır.
+
+**Pencere dışı = el kaybı.** OpenCV fare olaylarını yalnız pencere içindeyken veriyor, "çıktı" olayı yok. Kontrol thread'i imleci `GetCursorPos` ile okur ve UI'ın her karede `cv2.getWindowImageRect()` ile yayınladığı görüntü dikdörtgeniyle karşılaştırır: içindeyse `u_p = (x − x0 + 0,5)/w`, `u_v = 1 − (y − y0 + 0,5)/h`; dışındaysa el yok. Sağ tuş basılıysa (`GetAsyncKeyState`, pencere dışında bırakılsa da kaçmaz) el yok.
+- **Ekran ölçekleme:** süreç DPI-aware yapılmıyor; Windows bu durumda `GetCursorPos`'a, çalışma alanına ve pencere dikdörtgenine aynı ölçekli (mantıksal) koordinatları verir. Doğrulama sayısal: her OpenCV fare olayında olayın konumu ile `GetCursorPos`'tan hesaplanan konum karşılaştırılır; son 50 olayın medyan farkı ekranda ("pointer offset"), tümünün medyanı kapanış özetinde. ~0 px = eşleme doğru (kulak testi T1).
+- **Windows dışı yedek:** `GetCursorPos` yoksa OpenCV olay konumu; pencere kenarındaki 8 px'lik bant "dışarı" sayılır. En iyi çaba; hızlı çıkışta bant atlanabilir (Faz 3'te fare aracı gerekmiyor).
+
+**UI eskimesi = el kaybı.** Son UI tikinden 100 ms (`STALE_S`) geçtiyse fare "el yok" sayılır → HandGate 100 ms tutar, sonra release (40 ms). Sürüklemede ses yaklaşık 200–210 ms sonra söner; UI dönünce el geri gelir (snap kuralı A'daki gibi). Otomatik çalma yalnız zamana bağlı, sürüklemede çalmaya devam eder. UI döngüsünün 100 ms'den uzun boşlukları "UI stall" olarak (başlangıç, süre) kaydedilir.
+
+**Otomatik çalma.** Programlar senaryo geçişlerinden oluşur; her geçiş kendi CameraSim'ini geçiş başından aynı tohumla başlatır, yani kare zamanları ve gürültü her geçişte birebir aynı (test: A ve B geçişlerinin yayınlanan Params dizileri τ dışında aynı). Geçişler arasında 0,5 s el yok (`GAP_S`); A/B ve ABX'te glide τ bu sessiz boşlukta değişir.
+- `full`: A'nın `default_scenario()` (16 s), döngüde. Vibrato ve gürültü ayarlardan; değişiklikler bir sonraki geçişte uygulanır (senaryonun release'e göre zamanlanmış dönüşleri kare zamanlarına bağlı).
+- `ab`: `tau_probe_scenario()` (7 s: 0,5 s sessizlik, 2 s sabit nota + 6 Hz ±30 cent vibrato, 2 s bir oktav glissando, 1 s ~7 yarım ton sıçramalar, 0,5 s el kaybı, 1 s başka yerde dönüş) A, B, A, B … Vibrato bu senaryoda el yolunun parçası (CameraSim'in vibratosu mutlak zamanı kullanıyor, geçişler arasında faz değişirdi).
+- `abx`: deneme başına A, B, X (X rastgele A ya da B), sonra sessizlik ve cevap. 10 deneme; X dizisi ve cevaplar kayda girer; sonuç `p = P(≥ k doğru | tahmin)` (binom, p = 1/2). ABX sırasında ekranda τ yazmaz, tuşlar kilitli.
+
+**Kayıt ve kapanış.** Çıkışta (`q`, `Esc`, pencere kapatma, `--duration` dolması, konsolda Ctrl+C) kontrol thread'i durur, son Params amp = 0 ile kayda eklenir, `engine.stop()` release yapar. Özet `engine_probe` ile aynı rapor bloğu + küçük yükselmeler (yalnız |LOST − olay toplamı| > 2 blokken) + her olay için en yakın işaret ve UI donması + UI döngüsü istatistiği + işaret zamanları + imleç kontrolü + ABX sonuçları + "Phase 1 C criterion" satırı. Dosyalar `data/faz1/engine_mouse_<tarih-saat>.npz/.json`: B'nin üç dizisi aynı adlarla (`--reanalyze` okur), ek olarak `ui_t_s`, `ui_stalls`, `marker_t_s`, `control_t_s/log2f/amp/snap_id`, `taus_t_s/taus_s`; `.json`'da `mouse` altında notlar, işaretler, UI donmaları, ABX, son ayarlar. Zamanlar ilk callback'e göre (s).
+
+**Bulutta doğrulananlar (ses kartı ve ekran yok; `tests/test_control.py`, `test_mouse_theremin.py`, `test_report.py`):** dikdörtgen → (u_p, u_v) eşlemesi ve kenarlar; fare kaynağının nedenleri (pencere dışı, sağ tuş, UI eskimesi, yedek olaylar); 100 Hz ve simüle kare zamanlarında güncelleme; UI eskimesinde tut → release zamanlaması; τ tuşlarının renderer'a ve HandGate'e ulaşması; A/B geçişlerinin birebir aynı olması; ABX programının üç geçişten sonra durması ve yeni denemede baştan başlaması; ABX puanı ve p (9/10 → 11/1024); tuş kodları (Caps Lock, Windows ve GTK ok tuşları), ABX kilidi ve τ'nun ABX'te gizlenmesi; ekran yazılarının ASCII olması ve panellere sığması; sahte pencere ve sahte stream ile 2,5 s'lik oturum → kapanış özeti → kayıt → `--reanalyze`; küçük yükselmelerin listelenmesi ve > 20 ms aralıkla eşleşmesi; tau probe senaryosunun limiter'sız ve süreksizliksiz render edilmesi.
+
+**Windows'ta test edilecek:** pencerenin açılması ve çalışma alanına sığması, `getWindowImageRect`'in ekran koordinatı vermesi ve imleç ofseti (T1), sürüklemede davranış, gerçek ses ve kulak testleri, `timeBeginPeriod` ile UI hızı, 10 dk ölçüm.
+
 ---
 
 ## 4. Kararlar (Faz 0 + Faz 1)
@@ -446,7 +496,7 @@ Avuç merkezi gibi n noktanın ortalamasının gürültüyü ~√n azaltacağı 
   - Eksisi: görüntü koyu ve gürültülü olur.
   - MediaPipe'ın koyu ve gürültülü görüntüye dayanıklılığı Faz 2'de ölçülecek; karar o rakamla.
   - İlişkili: yukarıdaki Faz 3 fps uyarısı, telafi kapalıyken koyu sahnede de tetiklenir (19,96 fps < 25, p50 48 ms > 40). Uyarı metninin yalnız telafiyi mi, sahne parlaklığını da mı söyleyeceği o zaman belirlenir.
-- **Faz 1/4, glide τ ve One Euro parametreleri (Emir, 2026-10-19; karar değil).** Gecikme bütçesiyle birlikte seçilecek ([olcumler.md](olcumler.md) "Faz 0 özeti": toplam ~110 ms, en büyük kalem kamera).
+- **Faz 1/4, glide τ ve One Euro parametreleri (Emir, 2026-10-19; karar değil).** Gecikme bütçesiyle birlikte seçilecek ([olcumler.md](olcumler.md) "Faz 0 özeti": toplam ~110 ms, en büyük kalem kamera). Faz 1-C'de kulak testleriyle (A/B + ABX) seçilen glide τ yalnızca **ön seçim**; kesin değer Faz 4'te One Euro ile birlikte ([kararlar.md](kararlar.md) "Faz 1-C planı kararları").
 - **Faz 4, kontrol sinyalinde kısa vadeli öngörü (Emir, 2026-10-19; karar değil).** El hızından ~20–30 ms ileri tahmin; deney. Hedefi aşma riski ölçülecek.
 - **Faz 1-C, olay toplamı LOST'tan saparsa küçük yükselmeler (Emir, 2026-10-19; karar değil).** Faz 1-C ölçümünde olay toplamı LOST'tan belirgin saparsa açığın tabanındaki 0,3–0,9 blok arası yükselmeler ayrıca listelensin ve > 20 ms aralıklarla eşleşip eşleşmediğine bakılsın. Arka plan: Windows yeniden analizinde olay toplamı LOST'tan az çıktı (5 ms'de %1, 1 ms'de −2,3 blok, 0,5 ms'de −21,5 blok = %19). Hipotez: 0,9 bloğun altında küçük kayıplar var; 0,5 ms'de 67 uzun aralığın 34'ü olay oldu, kalan 33 aralığa 21,5 blok (aralık başına ~0,65) düşüyor. 1 ms'deki fark uç nokta gürültüsüyle (±1–2 blok) de açıklanabilir ([olcumler.md](olcumler.md) "Faz 1 B").
 - **Faz 1-C / Faz 3, ses motorunu ayrı bir sürece taşımak (Emir, 2026-10-19; karar değil, tetikleyicisi belli).** Faz 1-C ya da Faz 3 ölçümünde **kayıp blok > 3** ya da duyulur tekleme olursa ses motoru ayrı bir sürece taşınacak (tetikleyici 2026-10-19 yeniden analizden sonra güncellendi; ilk yazımda "> 0"): parametreler paylaşımlı bellekle aktarılır, `AudioEngine` arayüzü (`start`, `stop`, `set_params`, `counters`) değişmez.

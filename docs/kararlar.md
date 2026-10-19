@@ -160,3 +160,25 @@ Kaynak: Emir'in PR #4 Windows sonuçları (`data\faz1\engine.txt`, beş çalış
 | - | B'nin kabulü | **idle ve cpu zorunlu ölçütü geçti; gil 1 ms bilinen risk olarak kabul edildi** (5,7 blok > 3, FAIL; kulakla duyulmadı). Gerekçe: gil senaryosu hiç beklemeyen saf Python döngüsü; büyük ihtimalle gerçek uygulamadan ağır bir üst sınır (varsayım, ölçülecek). |
 | - | Faz 1-C ve Faz 3 kapanış özeti | Faz 1-C uygulaması (`tools/mouse_theremin.py`) kapanışta kayıp blok ve olay özetini yazar; Faz 3 uygulaması da aynısını. |
 | - | Ayrı ses süreci (açık konu) | [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6'ya yazıldı: Faz 1-C ya da Faz 3 ölçümünde **kayıp blok > 3** ya da duyulur tekleme olursa ses motoru ayrı bir sürece taşınır. |
+
+---
+
+## 2026-10-19 — Faz 1-C (fareyle çalınan theremin) planı kararları
+
+Kaynak: Emir'in Faz 1-C plan onayı ve düzeltmeleri (2026-10-19). Uygulama: [plan-faz0-faz1.md](plan-faz0-faz1.md) 3.10; çalıştırma rehberi ve kulak testleri: [faz1.md](faz1.md) Bölüm 5.
+
+| # | Konu | Karar |
+|---|---|---|
+| - | Sürükleme / boyutlandırmada ses | **UI eskimesi = el kaybı.** UI döngüsü 100 ms tik atmazsa (Windows pencere sürüklerken modal döngüye girer) fare "el yok" sayılır: HandGate 100 ms tutar, sonra release. Otomatik çalma UI'ya bağlı değil, sürer. Gerekçe: Faz 2'de kamera dururken istenen davranış da bu (takılı kalan nota yok). |
+| - | Kontrol hızı | Simülasyon kapalıyken **100 Hz**; açıkken simüle kamera kare zamanlarında (~30 Hz). |
+| - | τ karşılaştırma yöntemi | Basit A/B ("fark duydun mu?") **ve** kör ABX. **ABX yalnız son karar çifti için** (ör. seçilen τ ile bir alttaki), her çift için değil. Ölçüt: 10 denemede **≥ 9 doğru** = ayırt ediliyor (şansla olasılığı 11/1024 ≈ %1,1). |
+| - | Replay | Oturumun kontrol kaydından çevrimdışı WAV (`render_offline.py replay`); commit sırasının en sonunda. |
+| - | Rapor kodu | `engine_probe.py`'nin rapor/kayıt fonksiyonları `src/theremin/audio/report.py`'ye taşındı; iki araç aynı özeti ve aynı `.npz/.json` biçimini yazar. |
+| - | Olay toplamı sapması eşiği (plan Bölüm 6) | \|LOST − olay toplamı\| **> 2 blok** ise 0,3–0,9 blok arası yükselmeler ayrıca listelenir (uç nokta gürültüsü ±2). |
+| - | Pencere boyutu | Sabit boyut (yeniden boyutlandırma yok); varsayılan **ekranın çalışma alanına (work area) sığacak şekilde**, en fazla 1280×640; `--width/--height` kalır. Gerekçe: ekran ölçekleme %150'de mantıksal ekran 1280×720; 1280×640 + başlık çubuğu + görev çubuğu sığmayabilir. |
+| 11 | Glide τ listesi | Glide 5/10/15/20/30/50, attack 5/10/20, release 20/40/80 ms. **Faz 1-C'de seçilen glide τ bir ön seçimdir; kesin değer Faz 4'te One Euro filtresiyle birlikte seçilir** ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6). |
+| - | Tuşlar | Yalnız harf, rakam ve ok tuşları (Türkçe Q klavyede AltGr gerektiren `[` `]` yok; `ı/i` karışmasın diye `i` yok). Ok tuşları `cv2.waitKeyEx` ile. |
+| - | ABX sırasında tuşlar | ABX sırasında yalnız `1` (X = A), `2` (X = B), `t` (denemeyi tekrar çal), `x` (iptal), `q`/`Esc` çalışır; diğerleri kilitli, ekranda büyük "ABX" yazar. Yanlışlıkla τ değişmez. Ayrıca ABX sırasında τ değerleri ekranda gizlenir (kör test). |
+| - | Ekran yazıları | İngilizce ve yalnız ASCII (`cv2.putText` Türkçe karakter basamıyor). |
+| - | Kulak testleri | Üç oturum: 1) işlevsel kontroller (T1–T8), 2) τ seçimi (T9–T15), 3) sürükleme + 10 dk ölçüm (T16). faz1.md'de oturum başına tahmini süre ve kopyalanıp doldurulacak cevap şablonu; ilk açılıştan önce "Windows ses düzeyini ~%30'a al" uyarısı. |
+| - | 10 dk ölçüm protokolü | Gündelik işler arasında "tarayıcı" (belirli bir tarayıcı değil). Ölçüt: kayıp blok ≤ 3; aşılırsa ya da tekleme duyulursa plan Bölüm 6'daki ayrı ses süreci tetikleyicisi. |

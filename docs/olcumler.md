@@ -300,6 +300,10 @@ Kayıp blok aracın kendi sayımı (`--reanalyze`, `data\faz1\reanalyze.txt`): i
 - **switchinterval:** 0,5 ms, 1 ms'den kötü; GIL çok sık el değiştiriyor ve callback'in kendisi de bölünüyor (süre max 42,8 ms).
 - **Sonuç (B'nin kabulü):** idle ve cpu zorunlu ölçütü geçti; gil 1 ms bilinen risk olarak kabul edildi (gil hiç beklemeyen saf Python döngüsü, büyük ihtimalle gerçek uygulamadan ağır bir üst sınır; varsayım, ölçülecek). `AudioEngine.start()` switchinterval'i 1 ms yapıyor. Faz 1-C / Faz 3'te kayıp blok > 3 ya da duyulur tekleme olursa ses motoru ayrı sürece taşınacak ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6).
 
+### Faz 1 C — fareyle çalınan theremin (`tools/mouse_theremin.py`)
+
+(Windows'ta doldurulacak: üç oturumun kulak testleri ve 10 dk gerçek yük ölçümü; rehber [faz1.md](faz1.md) Bölüm 5.)
+
 ## Faz 2 — El takibi
 
 (Faz 2'de doldurulacak: fps, çıkarım süresi, avuç merkezi ve tek nokta titremesi ayrı ayrı, 6 Hz vibratonun landmark'lara ulaşıp ulaşmadığı.)

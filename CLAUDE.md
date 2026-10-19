@@ -11,13 +11,14 @@ and measurements; tools in `tools/`, results in `docs/olcumler.md`).
 A `faz1/dsp-core` (pure DSP core, mapping, camera simulation, offline
 renderer), B `faz1/audio-engine` (sounddevice stream, shared state,
 statistics, headless probe), C `faz1/mouse-ui` (`tools/mouse_theremin.py`,
-ear tests). A is merged; B is in review.
+control thread, ear tests, real-load measurement). A and B are merged; C is in
+review.
 
 ## Read first
 
 - `docs/arge.md` - research, architecture, model choice, latency budget.
 - `docs/plan-faz0-faz1.md` - Phase 0 steps and Phase 1 audio engine design
-  (section 3; 3.8 = what PR A implemented).
+  (section 3; 3.8, 3.9, 3.10 = what PRs A, B, C implemented).
 - `docs/kararlar.md` - decision log. Decisions recorded there are settled;
   do not reopen them without the owner.
 - `docs/olcumler.md` - measured numbers. Never invent measurements.
@@ -45,7 +46,14 @@ src/theremin/
   mapping.py            u_p/u_v -> log2 f / gain (G3-G6, -12 dBFS, dead zone),
                         hand-loss gate (hold, level-based snap, snap_id), Params tuple
   sim.py                camera simulation: 30 Hz sample-and-hold, noise,
-                        vibrato, hand loss, frame intervals, test scenario
+                        vibrato, hand loss, frame intervals, test scenarios
+                        (full ear-test scenario, 7 s tau probe)
+  control.py            control thread: mouse / autoplay -> CameraSim -> HandGate ->
+                        engine (100 Hz or simulated frame times), UI stall = hand
+                        lost, A/B and ABX programs, Params/tau log
+  desktop.py            the only OS-specific code of the mouse UI: GetCursorPos,
+                        right button, work area, timeBeginPeriod (no-ops elsewhere)
+  notes.py              ASCII note names, cents offset, semitone lines
   audio/dsp.py          pure DSP core: Renderer.render(Params) -> one block
                         (closed-form smoothing, phase accumulator, limiter)
   audio/analysis.py     offline analysis (smoothing response, zipper, STFT)
@@ -54,7 +62,10 @@ src/theremin/
                         stop release, GIL switch interval 1 ms while running;
                         sounddevice imported lazily
   audio/stats.py        callback ring (entry time, duration, underflow) and the
-                        collector thread that drains it (percentiles)
+                        collector thread that drains it (percentiles, lost blocks,
+                        loss events)
+  audio/report.py       closing report and .npz/.json files shared by engine_probe
+                        and mouse_theremin; small rises, event context
 tools/                  one file each, argparse. Phase 0 measurement tools do not
                         import src/theremin; Phase 1+ tools do.
                         Run guides: docs/faz0.md (Phase 0), docs/faz1.md (Phase 1)
@@ -67,12 +78,15 @@ tools/                  one file each, argparse. Phase 0 measurement tools do no
                         tau table, dead-zone report
   engine_probe.py       Phase 1 B: headless AudioEngine run, scenarios idle / cpu /
                         gil, lost blocks, callback duration and interval;
-                        --reanalyze re-reports saved .npz runs
+                        --reanalyze re-reports saved .npz runs (mouse sessions too)
+  mouse_theremin.py     Phase 1 C: OpenCV window played with the mouse, camera
+                        simulation, autoplay, A/B and blind ABX, live lost-block
+                        counter, closing summary, session .npz/.json
 tests/                  unittest, hardware-free (python -m unittest discover -s tests)
 docs/                   design documents (Turkish); faz0.md = Phase 0 run guide
 ```
 
-Planned (not created yet): the rest of `src/theremin/` (Phase 1 C, Phase 2),
+Planned (not created yet): the rest of `src/theremin/` (Phase 2),
 `models/` (`*.task` files, git-ignored). `data/` is git-ignored.
 
 ## Setup and run
@@ -118,6 +132,14 @@ python -u tools\engine_probe.py --output-device 15 --scenario all   # 3 x 10 min
 python tools\engine_probe.py --reanalyze data\faz1\engine_*.npz      # no sound card
 ```
 
+Phase 1 C mouse theremin (Windows, sound card; guide and ear tests in
+`docs/faz1.md` section 5; set the Windows volume to ~30 % first):
+
+```powershell
+python -u tools\mouse_theremin.py --output-device 15
+python -u tools\mouse_theremin.py --output-device 15 --duration 600 --sim --autoplay full
+```
+
 ## Rules
 
 - Python 3.12, venv + pip. Dependencies go in `requirements.txt` (direct only,
@@ -134,6 +156,10 @@ python tools\engine_probe.py --reanalyze data\faz1\engine_*.npz      # no sound 
   allocations. See `docs/plan-faz0-faz1.md`, section 3.5. `Renderer.render()`
   and `AudioEngine.callback()` follow this (buffers preallocated, `out=`
   everywhere; tracemalloc tests guard both); keep it that way.
+- Mouse UI: window text English and ASCII only (cv2.putText); keys only
+  letters, digits and arrows (Turkish Q keyboard: no AltGr keys, no `i`).
+  OpenCV calls stay on the UI thread; the control thread talks to it only
+  through immutable tuples (UiState, Settings, Status).
 - `tools/`: Phase 0 measurement tools stay standalone (no `theremin` import);
   Phase 1 and later tools import the package.
 - Hardware (camera, sound card) is not available in cloud sessions: test what
