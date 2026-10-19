@@ -42,7 +42,7 @@ scripts/
                         theremin importable from src/
 src/theremin/
   mapping.py            u_p/u_v -> log2 f / gain (G3-G6, -12 dBFS, dead zone),
-                        hand-loss gate (hold, snap_id), Params tuple
+                        hand-loss gate (hold, level-based snap, snap_id), Params tuple
   sim.py                camera simulation: 30 Hz sample-and-hold, noise,
                         vibrato, hand loss, frame intervals, test scenario
   audio/dsp.py          pure DSP core: Renderer.render(Params) -> one block

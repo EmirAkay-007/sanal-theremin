@@ -313,12 +313,17 @@ el / fare / senaryo ─▶ CameraSim (ops.) ─▶ HandGate ─▶ Params(log2f,
 
 - `mapping.py`: `PitchMap` (`log2f = log2(f_min) + oktav·u_p`, varsayılan G3 = 440·2^(−14/12) = 196,0 Hz, 3 oktav); `VolumeMap` (ölü bölgenin üstünde dB'de doğrusal: `u_v` = ölü bölge+ → −52 dBFS, `u_v = 1` → −12 dBFS; tepe −6 dBFS'e eşit veya üstündeyse hata); `HandGate` (el kaybı, snap sayacı); `Params`.
 - `audio/dsp.py`: `Renderer`, blok boyutu sabit, bütün tamponlar `__init__`'te ayrılır; `render()` dizi ayırmaz (testte `tracemalloc` ile doğrulanıyor). Azalma tabloları `set_taus()` ile callback dışında hesaplanıp referansla değiştirilir.
-- `sim.py`: `CameraSim` (UI döngüsü için `poll(t, el)`, çevrimdışı için `frames()`), `FrameIntervalModel`, senaryo segmentleri.
-- `audio/analysis.py` ve `tools/render_offline.py`: çevrimdışı ölçüm, WAV ve spektrogram PNG. Çıktı `data/faz1/` (git-ignored).
+- `sim.py`: `CameraSim` (UI döngüsü için `poll(t, el)`, çevrimdışı için `frames()`), `FrameIntervalModel`, senaryo segmentleri. Kare aralıkları ve gürültü aynı tohumdan türetilen iki ayrı rastgele akıştan gelir; böylece kare zamanları elin ne yaptığından bağımsızdır ve senaryo kare zamanlarına göre kurulabilir (release'e göre dönüş segmentleri).
+- `audio/analysis.py` ve `tools/render_offline.py`: çevrimdışı ölçüm, WAV ve spektrogram PNG. Çıktı `data/faz1/` (git-ignored). PNG'de dB renk lejantı var; renk ölçeği en yüksek kutunun 60 dB altına kadar (`--spec-range-db`), daha sessiz içerik siyah.
 
 **Seçilen ayrıntılar.**
-- **Ölü bölge varsayılanı 0,03.** Ses gürültüsü σ 0,4 dB, 40 dB'lik aralıkta `u_v` cinsinden σ ≈ 0,01; 0,03 = 3σ. Kare başına eşiği aşma olasılığı %0,13 (30 fps'te ~25 s'de bir); 0,02 = 2σ ile %2,3 (~1,5 s'de bir). Bu sayılar normal dağılım varsayımıyla hesap; gerçek gürültü Faz 2'de ölçülecek.
-- **Snap zamanı.** Plan 1e "genlik ~0 iken perde atlar" diyor. Tutma süresi (100 ms) içinde dönüşte snap yok, perde glide ile gider (tam seste snap duyulur bir perde sıçraması olurdu). Tutma bitip release başladıktan sonraki dönüşte snap + attack. Release kontrol hızında başlar: tutmanın dolduğu ilk karede (100–133 ms). Release yeni başlamışken dönülürse snap kısmi genlikte olur; senaryo segmenti 9 bunu dinletir. Gerekirse "release 3τ'yu geçmediyse snap yok" eşiği eklenir.
+- **Ölü bölge 0,03** (2026-10-19'da onaylandı). Ses gürültüsü σ 0,4 dB, 40 dB'lik aralıkta `u_v` cinsinden σ ≈ 0,01; 0,03 = 3σ. Kare başına eşiği aşma olasılığı %0,13 (30 fps'te ~25 s'de bir); 0,02 = 2σ ile %2,3 (~1,5 s'de bir). Bu sayılar normal dağılım varsayımıyla hesap; gerçek gürültü Faz 2'de ölçülecek.
+- **Snap kuralı (seviye tabanlı, 2026-10-19 kararı).** Tutma süresi (100 ms) içinde dönüşte snap yok, perde glide ile gider. Release sırasında ya da sonrasında dönüşte, o anki genlik release'in başladığı seviyenin %5'inin (−26 dB, `snap_level`) altındaysa snap + attack; üstündeyse snap yok, glide + attack ile kaldığı yerden.
+  - Genlik ses thread'inden okunmaz; `HandGate` release başlangıcından tahmin eder: `g/g0 = e^(−Δt/τ_release)`, renderer'ın çalıştırdığı eğrinin aynısı. Bu yüzden `HandGate`'e verilen release τ renderer'ınkiyle aynı olmalı (ortak varsayılan `mapping.RELEASE_TAU_S`). Varsayılanlarla eşik release başladıktan 40 ms · ln 20 = 119,8 ms sonra aşılır.
+  - Tahminin hatası: ses thread'i release'i bir sonraki blokta (≤ 5,33 ms sonra) başlatır, yani gerçek genlik tahminden en fazla e^(5,33/40) ≈ 1,14 kat yüksektir (eşikte %5 yerine %5,7).
+  - Release kontrol hızında başlar: tutmanın dolduğu ilk karede (100–156 ms). Dönüş de bir sonraki karede görülür; "release'in 20. ms'sinde dönüş" kamerada ~32 ms'de görülür (genlik hâlâ ~%45, glide).
+  - Release sessizlikten başladıysa (el ölü bölgedeyken kaybolduysa) dönüş her zaman snap'tir.
+  - Senaryo segment 8–9 (release'in 20. ms'sinde dönüş, glide) ve 10–11 (150. ms'sinde dönüş, snap) bunu dinletir; `tests/test_sim.py` beş tohumda render edilen genlikle doğrular.
 - **İlk görülme** de snap'tir: başlangıç perdesinden glide olmaz.
 - **Limiter:** ±0,501'de sert kırpma (`np.clip`) ve sayaç. Geçersiz hedef (NaN, inf, Nyquist'e eşit veya üstü perde) veya sonlu olmayan çıkış → sessiz blok, genlik (ve bozuksa faz/perde) sıfırlanır, sayaç artar. Geçersiz hedef NumPy'ye girmeden yakalanır; NumPy uyarıları `warnings` modülünden, yani I/O'dan geçerdi.
 - **Denormal önlemi:** `|y0 − h| < 1e-12` ise `y0 = h`. 40 s sessizlikte kazanç tam 0'a oturuyor, alt-normal değer görülmüyor (test).
@@ -334,9 +339,11 @@ el / fare / senaryo ─▶ CameraSim (ops.) ─▶ HandGate ─▶ Params(log2f,
 | 20 | 7,96 | %79,8 / %79,8 | %25,6 / %25,6 | 12,6 dB |
 | 30 | 5,31 | %66,2 / %66,2 | %17,4 / %17,4 | 15,9 dB |
 
-`python tools/render_offline.py dead-zone` (60 s, el `u_v = 0`'da, σ 0,4 dB, tohum 7): ölü bölge 0 → 451 açılma (karelerin yarısı sesli), 0,02 → 33, 0,03 → 2.
+`python tools/render_offline.py dead-zone` (60 s, el `u_v = 0`'da, σ 0,4 dB, tohum 7): ölü bölge 0 → 449 açılma (karelerin yarısı sesli), 0,02 → 38, 0,03 → 2. (İlk sürümde 451 / 33 / 2 idi; kare aralığı ve gürültü ayrı rastgele akışlara bölününce sayılar biraz değişti.)
 
-**Windows'ta yapılacaklar (A için):** `scripts\setup_venv.ps1` ile editable kurulum ve `check_env.py`; `python -m unittest discover -s tests -v`; `tools\render_offline.py scenario` WAV'ını hoparlörden ve kulaklıktan dinleme (τ 10/15/20/30, vibrato açık/kapalı, `--pessimistic`). Callback süresi, underflow ve yük testleri B'de.
+**Windows'ta yapılanlar (Emir, 2026-10-19):** `setup_venv.ps1` + testler OK (73 test, 1 atlandı), lock değişmedi. τ 10/15/30 ile WAV kulaklık ve hoparlörde dinlendi: belirgin sorun duyulmadı, τ'lar arasındaki fark kulakla ayırt edilemedi. Emir'in WAV analizi: örnek seviyesinde süreksizlik yok (en büyük adım 0,0187; 1700 Hz sinüs sınırı 0,0249); başlangıç geçişleri tonun ~50 dB altında. Callback süresi, underflow ve yük testleri B'de.
+
+**Tam ses (u_v = 1, −12 dBFS):** senaryoda u_v en fazla 0,8'dir (hedef ≈ −20 dBFS, gürültü ve vibratoyla tepe ≈ −19 dBFS). Tam ses `tests/test_dsp.py` (`test_full_range_sweep_at_full_level_never_hits_limiter`: u_v = 1'de 3 oktav süpürme, tepe ≤ −12 dBFS, limiter 0 blok) ve `tests/test_mapping.py` (`test_levels`) ile kapsanıyor.
 
 ---
 
