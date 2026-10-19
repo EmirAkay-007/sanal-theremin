@@ -302,6 +302,11 @@ class StatsCollector:
             self._d_chunks.append(d)
             self._u_chunks.append(u)
 
+    @property
+    def origin(self) -> float | None:
+        """perf_counter time of the first callback (the zero of arrays()); None before it."""
+        return self._t0
+
     def arrays(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """(t_enter relative to the first callback, duration, underflow, interval), seconds."""
         with self._lock:
