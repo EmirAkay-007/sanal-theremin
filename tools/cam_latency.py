@@ -33,8 +33,9 @@ timeEndPeriod(1) on exit, and prints the measured draw-loop interval.
 
 Usage (Windows, venv active):
     python tools\\cam_latency.py --backend dshow
-    python tools\\cam_latency.py --backend dshow --mode flash --mirror
-Keys: q or Esc quits; in flash mode Space starts after the mirror is set up.
+    python tools\\cam_latency.py --backend dshow --mode flash            (camera facing an external monitor)
+    python tools\\cam_latency.py --backend dshow --mode flash --mirror   (camera filming the screen in a mirror)
+Keys: q or Esc quits; in flash mode Space starts once the flash area is visible in the preview.
 Statistics are printed on exit.
 
 Standalone: no imports from src/theremin.
@@ -274,11 +275,11 @@ def find_roi(black: np.ndarray, white: np.ndarray, min_contrast: float) -> dict:
     peak = float(np.percentile(diff, 99.5))
     if peak < min_contrast:
         raise RoiError(f"no region got brighter by {min_contrast:g} gray levels (strongest change "
-                       f"{peak:.1f}). The camera does not see the flash area: adjust the mirror.")
+                       f"{peak:.1f}). The camera does not see the flash area: aim the camera or the mirror.")
     mask = ((diff >= 0.5 * peak) & (diff >= min_contrast)).astype(np.uint8)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     if n < 2:
-        raise RoiError("no connected bright region found; adjust the mirror.")
+        raise RoiError("no connected bright region found; aim the camera or the mirror.")
     best = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
     roi = (labels == best).astype(np.uint8)
     eroded = cv2.erode(roi, np.ones((3, 3), np.uint8))
@@ -288,7 +289,7 @@ def find_roi(black: np.ndarray, white: np.ndarray, min_contrast: float) -> dict:
     area = float(roi.mean())
     if area < ROI_MIN_AREA:
         raise RoiError(f"bright region too small ({area * 100:.2f} % of the frame); "
-                       "move the mirror so the flash area looks bigger.")
+                       "bring the screen or the mirror closer so the flash area looks bigger.")
     contrast = float(np.median(diff[roi]))
     if contrast < min_contrast:
         raise RoiError(f"contrast in the region is {contrast:.1f} gray levels, below {min_contrast:g}.")
@@ -454,7 +455,7 @@ def run_flash(cv2, args, reader, timer_status, display_hz) -> int:
     win = FlashWindow(cv2, args, reader.frame.shape)
 
     # 1. Setup: white square, live preview, wait for Space.
-    print("Setup: aim the mirror until the white square is visible in the preview, then press Space.")
+    print("Setup: make the white square visible in the preview (external monitor or mirror), then press Space.")
     while True:
         win.preview(reader.frame, text="Space: start   q: quit")
         win.show(True)
@@ -494,7 +495,7 @@ def run_flash(cv2, args, reader, timer_status, display_hz) -> int:
           f"of the frame height; levels black {black0:.1f}, white {white0:.1f} (contrast {white0 - black0:.1f})")
     if roi["area"] > ROI_WARN_AREA:
         print("WARNING: the flash area covers more than half of the camera frame; auto exposure may react "
-              "to it. Move the mirror back.")
+              "to it. Move the screen or the mirror farther away.")
     win.preview(reader.frame, roi["mask"], text="ROI (still image)")
 
     # 3. Flashes.

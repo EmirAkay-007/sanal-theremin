@@ -23,9 +23,9 @@ For every combination of mode (shared / exclusive) and block size (128 / 256
                 exclusive input diff  = RT(sh, ex) - RT(sh, sh)
             Next to each duplex result the probe prints the output latency the
             duplex stream reports and the stream.latency of an output-only
-            stream in the same mode and block: if they differ, the duplex
-            stream does not use the output-only path and the gain above does
-            not describe it. If PortAudio refuses a mixed-mode duplex stream,
+            stream in the same mode and block: if they differ by more than one
+            block, the duplex stream does not use the output-only path and the
+            gain above does not describe it. If PortAudio refuses a mixed-mode duplex stream,
             the error is printed; there is no fallback.
 
 The sample rate defaults to the output device's default format (decision 9),
@@ -345,9 +345,15 @@ def run_inout(sd, in_dev: int, out_dev: int, fs: int, args) -> int:
             print(f"[inout   ] {label}: duplex reports in/out {fmt_ms(r['latency'])} ms; "
                   f"output-only stream.latency {ref_txt} ms; underflow {r['underflow']}, "
                   f"overflow {r['overflow']}")
-            if ref is not None and abs(r["latency"][1] - ref) > 0.001:
-                print("           NOTE: the duplex stream reports a different output latency than the "
-                      "output-only stream; the duplex output path is not the output-only path.")
+            if ref is not None:
+                # Shared duplex reported exactly one block more than output-only
+                # in session 3; more than that means a different output buffer.
+                extra = r["latency"][1] - ref
+                print(f"           duplex output - output-only = {extra * 1000:+.2f} ms "
+                      f"(one block = {block * 1000 / fs:.2f} ms)")
+                if abs(extra) > block / fs + 0.001:
+                    print("           NOTE: the duplex output latency differs from the output-only one by more "
+                          "than one block; the duplex output path is not the output-only path.")
             print_clicks(r)
             rows.append(row)
 

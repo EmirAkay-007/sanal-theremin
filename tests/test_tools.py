@@ -326,7 +326,10 @@ class TestInOutDifferences(unittest.TestCase):
         self.assertEqual(rc, 0, text)
         self.assertIn("exclusive output gain = RT(sh,sh) - RT(ex,sh) = +6.25", text)
         self.assertIn("exclusive input diff = RT(sh,ex) - RT(sh,sh) = +12.50", text)
-        self.assertIn("NOTE: the duplex stream reports a different output latency", text)
+        # Fake duplex output 20 ms: within one block of shared output-only (22 ms),
+        # far from exclusive output-only (5.7 ms), so only (ex, sh) gets the note.
+        self.assertEqual(text.count("NOTE: the duplex output latency differs"), 1)
+        self.assertIn("duplex output - output-only = +14.30 ms", text)
         self.assertEqual(sum(1 for line in text.splitlines() if line.startswith("| shared")
                              or line.startswith("| exclusive")), 3)
 
