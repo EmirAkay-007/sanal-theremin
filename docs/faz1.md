@@ -395,6 +395,11 @@ Simülasyon açık, tam senaryo döngüde başlar; 600 s'de kendiliğinden kapan
 - **Ölçüt: kayıp blok (LOST) ≤ 3** (Phase 1 C criterion satırı). Ayrıca kulak: tekleme duydun mu (evet/hayır, ekrandaki süreyle).
 - **Aşılırsa ya da tekleme duyulursa** plan Bölüm 6'daki tetikleyici devreye girer (ses motoru ayrı sürece); karar senin, bu PR'da uygulanmıyor. Olayların yanındaki işaretler hangi gündelik işin kayba yol açtığını gösterir.
 
+**Sorun varsa:**
+- Pencere ekrana sığmıyor ya da alt kenarı görev çubuğunun altında kalıyor: `--width` / `--height` ile küçült (ör. `--width 1100 --height 560`); ekran ölçekleme yüzdesini bana yaz.
+- Simge durumuna küçültünce araç kapanıp özet yazıyorsa: pencerenin kapandığı `WND_PROP_VISIBLE` ile anlaşılıyor; OpenCV bunu küçültülmüş pencerede de 0 veriyorsa bu bir hata. Ölçümü küçültme adımı olmadan (5–6. dakikada pencereyi başka bir pencerenin arkasında bırak) tamamla ve çıktıyı gönder; düzeltirim.
+- Sarı artı fare imlecinin üstünde değilse (ofset > 2 px): imleç eşlemesi yanlış (T1). Pencere dışı algısı bozuk olabilir; ölçümü yine yap ama bunu not et.
+
 ### 5.7 Kapanış özetini okuma
 
 Her çalıştırmanın sonunda (B'deki rapor bloğu, senaryo adı `mouse`):

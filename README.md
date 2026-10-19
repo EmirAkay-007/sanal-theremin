@@ -10,9 +10,10 @@ comparison.
 
 ## Status
 
-**Phase 0 (environment and measurements) is done; Phase 1 (audio engine) is
-in progress.** The repository holds the setup scripts, the Phase 0 measurement
-tools (`tools/`, run guide in [`docs/faz0.md`](docs/faz0.md)), the measured
+**Phase 0 (environment and measurements) is done; Phase 1 (audio engine,
+played with the mouse) is in review.** The repository holds the setup
+scripts, the Phase 0 measurement tools (`tools/`, run guide in
+[`docs/faz0.md`](docs/faz0.md)), the measured
 numbers ([`docs/olcumler.md`](docs/olcumler.md)) and the design documents.
 Phase 0 settled WASAPI shared mode, 256-sample blocks at 48000 Hz and the
 DSHOW camera backend at 640x480 ([`docs/kararlar.md`](docs/kararlar.md)).
@@ -22,8 +23,11 @@ simulation, and an offline renderer that writes a WAV and a spectrogram
 without a sound card (`python tools/render_offline.py scenario`), and the
 real-time audio engine (`theremin.audio.engine`, a sounddevice stream around
 the DSP core) with a headless probe for lost blocks and callback timing
-(`tools/engine_probe.py`, run guide in [`docs/faz1.md`](docs/faz1.md)). The
-mouse interface comes next.
+(`tools/engine_probe.py`). The last part, the mouse-played theremin
+(`tools/mouse_theremin.py`: pitch on x, volume on y, outside the window =
+hand lost, switchable camera simulation, blind A/B and ABX tests of the glide
+time constant, lost-block counter and closing summary), is in review. Run
+guide for all of Phase 1: [`docs/faz1.md`](docs/faz1.md).
 
 | Phase | Scope |
 |---|---|
