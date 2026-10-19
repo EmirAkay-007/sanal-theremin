@@ -1,0 +1,180 @@
+"""Callback diagnostics: a preallocated ring the audio callback writes, and a
+collector thread that drains it.
+
+Direction of data (docs/plan-faz0-faz1.md, section 3.2, "reverse direction"):
+the callback is the only writer of the ring, the collector the only reader.
+No lock: the callback first writes the entry at index count % capacity and
+only then increments count, so an entry below count is complete. If the
+reader falls more than one ring behind, entries are overwritten; the reader
+notices it (count moved past its start by more than the capacity) and
+reports them as lost instead of returning mixed data.
+
+Per callback the ring holds:
+  t_enter    time.perf_counter() at callback entry, seconds
+  duration   time spent inside the callback, seconds
+  underflow  1 if PortAudio flagged output_underflow for this callback
+
+The interval between callbacks (t_enter differences) is the measure the B
+acceptance criterion asks for: waiting for the GIL happens before the
+callback body starts and does not show up in the duration
+(docs/kararlar.md, addition 3 of 2026-10-19).
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass
+
+import numpy as np
+
+# 2^15 callbacks = 175 s at 48000 / 256 = 187.5 callbacks per second; the
+# collector drains every 0.5 s, so it would have to stall for minutes to lose
+# entries. 3 arrays x 32768 entries ~ 0.56 MB.
+DEFAULT_CAPACITY = 1 << 15
+
+
+class CallbackRing:
+    def __init__(self, capacity: int = DEFAULT_CAPACITY) -> None:
+        if capacity <= 0 or capacity & (capacity - 1):
+            raise ValueError("capacity must be a power of two")
+        self.capacity = capacity
+        self._mask = capacity - 1
+        self.t_enter = np.zeros(capacity)
+        self.duration = np.zeros(capacity)
+        self.underflow = np.zeros(capacity, dtype=np.uint8)
+        self.count = 0
+
+    def push(self, t_enter: float, duration: float, underflow: bool) -> None:
+        """Called from the audio callback: three element stores, one increment."""
+        i = self.count & self._mask
+        self.t_enter[i] = t_enter
+        self.duration[i] = duration
+        self.underflow[i] = underflow
+        self.count += 1
+
+    def read(self, start: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, int]:
+        """Copy the entries [start, count). Reader side, allocates.
+
+        Returns (t_enter, duration, underflow, next_start, lost); lost counts
+        entries that were overwritten before or while they were copied.
+        """
+        end = self.count
+        lo = max(start, end - self.capacity)
+        idx = np.arange(lo, end) & self._mask
+        t = self.t_enter[idx]
+        d = self.duration[idx]
+        u = self.underflow[idx]
+        # Entries the writer may have reached again during the copy.
+        clobbered = min(max(0, self.count - self.capacity - lo), end - lo)
+        lost = (lo - start) + clobbered
+        return t[clobbered:], d[clobbered:], u[clobbered:], end, lost
+
+
+@dataclass
+class Percentiles:
+    p50: float
+    p99: float
+    max: float
+
+    @classmethod
+    def of(cls, x: np.ndarray) -> "Percentiles":
+        if x.size == 0:
+            return cls(float("nan"), float("nan"), float("nan"))
+        p50, p99 = np.percentile(x, [50, 99])
+        return cls(float(p50), float(p99), float(x.max()))
+
+
+@dataclass
+class Summary:
+    """Statistics over all callbacks collected so far; times in milliseconds."""
+
+    callbacks: int
+    lost: int
+    elapsed_s: float
+    duration_ms: Percentiles
+    interval_ms: Percentiles
+    intervals_over_ms: dict[float, int]
+    underflows: int
+    underflow_times_s: list[float]
+
+
+class StatsCollector:
+    """Drains a CallbackRing on its own thread and keeps the full history.
+
+    All NumPy work (copies, percentiles) runs here or in the caller of
+    summary(), never in the audio callback.
+    """
+
+    def __init__(self, ring: CallbackRing, period_s: float = 0.5) -> None:
+        self.ring = ring
+        self.period_s = period_s
+        self._start = ring.count
+        self._t_chunks: list[np.ndarray] = []
+        self._d_chunks: list[np.ndarray] = []
+        self._u_chunks: list[np.ndarray] = []
+        self._i_chunks: list[np.ndarray] = []
+        self._last_t: float | None = None
+        self._t0: float | None = None
+        self.lost = 0
+        self._lock = threading.Lock()   # between this thread and summary(), never the callback
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name="stats-collector", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
+        self.drain()
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.period_s):
+            self.drain()
+
+    def drain(self) -> None:
+        with self._lock:
+            t, d, u, self._start, lost = self.ring.read(self._start)
+            self.lost += lost
+            if t.size == 0:
+                return
+            if self._t0 is None:
+                self._t0 = float(t[0])
+            # An interval across lost entries would not be one callback period.
+            if self._last_t is not None and lost == 0:
+                self._i_chunks.append(np.diff(t, prepend=self._last_t))
+            else:
+                self._i_chunks.append(np.diff(t))
+            self._last_t = float(t[-1])
+            self._t_chunks.append(t)
+            self._d_chunks.append(d)
+            self._u_chunks.append(u)
+
+    def arrays(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """(t_enter relative to the first callback, duration, underflow, interval), seconds."""
+        with self._lock:
+            cat = lambda chunks, dt: np.concatenate(chunks) if chunks else np.empty(0, dt)  # noqa: E731
+            t = cat(self._t_chunks, np.float64)
+            d = cat(self._d_chunks, np.float64)
+            u = cat(self._u_chunks, np.uint8)
+            i = cat(self._i_chunks, np.float64)
+            t0 = self._t0
+        if t0 is not None:
+            t = t - t0
+        return t, d, u, i
+
+    def summary(self, over_ms: tuple[float, ...] = (10.667, 20.0)) -> Summary:
+        t, d, u, i = self.arrays()
+        i_ms = i * 1e3
+        return Summary(
+            callbacks=int(t.size),
+            lost=self.lost,
+            elapsed_s=float(t[-1]) if t.size else 0.0,
+            duration_ms=Percentiles.of(d * 1e3),
+            interval_ms=Percentiles.of(i_ms),
+            intervals_over_ms={th: int(np.count_nonzero(i_ms > th)) for th in over_ms},
+            underflows=int(np.count_nonzero(u)),
+            underflow_times_s=[float(x) for x in t[u.astype(bool)]],
+        )
