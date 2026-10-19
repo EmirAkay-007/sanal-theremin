@@ -427,12 +427,25 @@ Her çalıştırmanın sonunda (B'deki rapor bloğu, senaryo adı `mouse`):
 - **Yeniden analiz:** `python tools\engine_probe.py --reanalyze data\faz1\engine_mouse_*.npz` aynı raporu (işaretler ve UI donmaları dahil) ses kartı olmadan yeniden üretir; B'nin dosyalarıyla birlikte de verilebilir (`engine_*.npz`, `mouse` en sonda).
 - `.npz`'de B'nin dizileri (`t_enter_s`, `duration_s`, `underflow`) ve ek olarak `ui_t_s`, `ui_stalls`, `marker_t_s`, `control_t_s`, `control_log2f`, `control_amp`, `control_snap_id`, `taus_t_s`, `taus_s` var; `.json`'ın `mouse` bölümünde notlar (mod ve ayar değişiklikleri), işaretler, UI donmaları, ABX sonuçları.
 
-### 5.8 Bulutta doğrulananlar / Windows'ta test edilecekler
+### 5.8 Replay: oturumu WAV'a çevirme
 
-- **Bulutta (ses kartı ve ekran yok):** kontrol thread'i sahte saatle (100 Hz, simüle kare zamanları, UI eskimesinde tut → release zamanlaması, τ tuşlarının renderer'a ve HandGate'e ulaşması, A/B geçişlerinin birebir aynı olması, ABX programı); fare kaynağı (pencere dışı, sağ tuş, UI eskimesi, yedek olaylar); tuşlar (Caps Lock, ok tuşları, ABX kilidi, ABX'te τ'nun gizlenmesi); ekran yazılarının ASCII olup panellere sığması; sahte pencere ve sahte ses stream'iyle 2,5 s'lik oturum → kapanış özeti → kayıt → `--reanalyze`. Bunlar donanım ölçümü değil.
+Kendi analizin için (örnekler arası adım, spektrogram) oturumda çalınanın aynısı:
+
+```powershell
+python tools\render_offline.py replay data\faz1\engine_mouse_<tarih-saat>.npz --start 180 --end 240
+```
+
+- Kontrol thread'i yayınladığı her Params'ı ve her τ değişikliğini zamanıyla kaydediyor. Replay her callback zamanında o ana kadar yayınlananı aynı `Renderer`'dan geçirir: callback'lerin render ettiği sinyal. Kaybolan bloklar WAV'da yok (callback hiç çalışmadı); bloklar art arda dizilir.
+- `--start` / `--end` oturum saniyesi (kapanış özetindeki zamanlarla aynı eksen). 120 s'den kısa parçada spektrogram PNG de yazılır; dikey çizgiler işaretler (`m`).
+- Çıktı: tepe seviye, en büyük örnek adımı (tam seviyede 1568 Hz sinüsün adımıyla karşılaştırmalı) ve tüm oturumun snap / limiter sayılarının oturumdakiyle karşılaştırması (eşit olmalı; değilse replay oturumu doğru yeniden üretmiyor demektir).
+- Sınır: bir Params kaydı ile ataması arasında (mikrosaniyeler) başlayan bir callback o blokta önceki hedefi kullanır, replay de aynısını yapar; τ değişikliği için aynı pencere ters yönde bir blok fark yaratabilir. Bulut testinde (sahte stream, ~2,7 s, üç çalıştırma) blokların hepsi birebir aynı çıktı; test eşiği %98.
+
+### 5.9 Bulutta doğrulananlar / Windows'ta test edilecekler
+
+- **Bulutta (ses kartı ve ekran yok):** kontrol thread'i sahte saatle (100 Hz, simüle kare zamanları, UI eskimesinde tut → release zamanlaması, τ tuşlarının renderer'a ve HandGate'e ulaşması, A/B geçişlerinin birebir aynı olması, ABX programı); fare kaynağı (pencere dışı, sağ tuş, UI eskimesi, yedek olaylar); tuşlar (Caps Lock, ok tuşları, ABX kilidi, ABX'te τ'nun gizlenmesi); ekran yazılarının ASCII olup panellere sığması; sahte pencere ve sahte ses stream'iyle 2,5 s'lik oturum → kapanış özeti → kayıt → `--reanalyze` → replay (çalınan bloklarla karşılaştırma). Bunlar donanım ölçümü değil.
 - **Windows'ta test edilecek:** pencerenin açılıp ekrana sığması, imleç eşlemesi ve ekran ölçekleme (T1), sürüklemede davranış (T16), ses ve bütün kulak testleri, UI hızı (`timeBeginPeriod`), 10 dk ölçüm.
 
-### 5.9 Bana gönderilecekler
+### 5.10 Bana gönderilecekler
 
 - `data\faz1\mouse.txt` (üç oturumun ve ölçümün konsol çıktısı).
 - `data\faz1\engine_mouse_*.json` dosyaları (küçük); `.npz`'leri istersen.

@@ -10,6 +10,13 @@ Modes:
              and the zipper reduction of a 30 Hz stepped vibrato.
   dead-zone  Hand resting at the bottom for 60 s with camera noise: how
              often the volume target toggles for several dead-zone sizes.
+  replay     Re-render a mouse_theremin session (Phase 1 C) from its
+             engine_mouse_*.npz: at every callback time, the Params and taus
+             the control thread had published by then, through the same
+             Renderer. Writes the WAV of what the callbacks rendered (lost
+             blocks are not in it) and, for up to 120 s, a spectrogram PNG
+             with the markers; prints the largest sample step and checks the
+             snap and limiter counts against the session's.
 
 Unlike the Phase 0 tools this one imports the theremin package
 (pip install -e . via scripts/setup_venv.*).
@@ -20,11 +27,13 @@ Examples (repository root, venv active):
   python tools/render_offline.py scenario --pessimistic
   python tools/render_offline.py tau-table
   python tools/render_offline.py dead-zone
+  python tools/render_offline.py replay data/faz1/engine_mouse_20261020-101500.npz --start 60 --end 120
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 import time
@@ -36,7 +45,7 @@ import numpy as np
 from theremin import sim
 from theremin.audio import analysis
 from theremin.audio.dsp import BLOCK_SIZE, SAMPLE_RATE, Renderer
-from theremin.mapping import HandGate, PitchMap, VolumeMap
+from theremin.mapping import HandGate, Params, PitchMap, VolumeMap
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = REPO_ROOT / "data" / "faz1"
@@ -222,6 +231,102 @@ def cmd_dead_zone(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- Replay of a mouse_theremin session -------------------------------------------
+
+PNG_MAX_S = 120.0
+
+
+def replay_session(path: Path) -> dict:
+    """Re-render a session; returns the signal, block times and counters.
+
+    Each callback k at t_enter[k] uses the last logged Params with time <=
+    t_enter[k] (before the first one: the engine's initial targets, amp 0)
+    and the taus logged by then. The control thread logs a Params just
+    before assigning it, so a callback that started in between used the
+    previous targets for one block, and so does the replay.
+    """
+    with np.load(path) as data:
+        t_cb = np.asarray(data["t_enter_s"], dtype=np.float64)
+        ct = np.asarray(data["control_t_s"], dtype=np.float64)
+        lf = np.asarray(data["control_log2f"], dtype=np.float64)
+        amp = np.asarray(data["control_amp"], dtype=np.float64)
+        snap = np.asarray(data["control_snap_id"], dtype=np.int64)
+        tt = np.asarray(data["taus_t_s"], dtype=np.float64)
+        taus = np.asarray(data["taus_s"], dtype=np.float64).reshape(-1, 3)
+        markers = np.asarray(data["marker_t_s"], dtype=np.float64) if "marker_t_s" in data else np.empty(0)
+    meta_path = path.with_suffix(".json")
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    initial_log2f = meta.get("info", {}).get("renderer_initial_log2f", PitchMap().log2f(0.0))
+    first_taus = taus[0] if len(taus) else (0.015, 0.010, 0.040)
+    r = Renderer(glide_tau_s=first_taus[0], attack_tau_s=first_taus[1], release_tau_s=first_taus[2],
+                 initial_log2f=initial_log2f)
+    pi = np.searchsorted(ct, t_cb, side="right") - 1          # Params index per callback, -1 = initial
+    ti = np.searchsorted(tt, t_cb, side="right") - 1
+    x = np.empty(t_cb.size * BLOCK_SIZE)
+    current_tau = 0 if len(taus) else -1
+    initial = Params(initial_log2f, 0.0, 0)
+    for k in range(t_cb.size):
+        if ti[k] > current_tau:
+            current_tau = ti[k]
+            r.set_taus(*taus[current_tau])
+        p = initial if pi[k] < 0 else Params(float(lf[pi[k]]), float(amp[pi[k]]), int(snap[pi[k]]))
+        x[k * BLOCK_SIZE:(k + 1) * BLOCK_SIZE] = r.render(p)
+    return {"x": x, "t_cb": t_cb, "markers": markers, "renderer": r,
+            "session_counters": meta.get("counters", {})}
+
+
+def cmd_replay(args: argparse.Namespace) -> int:
+    path = Path(args.npz)
+    if not path.exists():
+        print(f"No such file: {path}")
+        return 2
+    res = replay_session(path)
+    x, t_cb, r = res["x"], res["t_cb"], res["renderer"]
+    if t_cb.size == 0:
+        print("No callbacks in the session.")
+        return 2
+    # Session time -> callback index -> position in the WAV (blocks back to back).
+    k0 = int(np.searchsorted(t_cb, args.start)) if args.start is not None else 0
+    k1 = int(np.searchsorted(t_cb, args.end)) if args.end is not None else t_cb.size
+    if k1 <= k0:
+        print("--start / --end select no callbacks")
+        return 2
+    xs = x[k0 * BLOCK_SIZE:k1 * BLOCK_SIZE]
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    name = args.name or (path.stem + ("" if args.start is None and args.end is None
+                                      else f"_{t_cb[k0]:.0f}-{t_cb[k1 - 1]:.0f}s"))
+    wav_path = out_dir / f"{name}.wav"
+    write_wav(wav_path, xs, SAMPLE_RATE)
+    seconds = len(xs) / SAMPLE_RATE
+    step = float(np.max(np.abs(np.diff(xs)))) if len(xs) > 1 else 0.0
+    sine_limit = 2 * math.pi * PitchMap().f_max / SAMPLE_RATE * 10 ** (-12 / 20)
+    peak = float(np.max(np.abs(xs)))
+    sc = res["session_counters"]
+    print(f"Session {path.name}: {t_cb.size} callbacks, {t_cb[-1]:.1f} s; replayed callbacks {k0}-{k1 - 1} "
+          f"(session t = {t_cb[k0]:.2f}-{t_cb[k1 - 1]:.2f} s) -> {seconds:.1f} s of audio")
+    print(f"Output peak {20 * math.log10(peak) if peak > 0 else -math.inf:.2f} dBFS; largest sample step "
+          f"{step:.4f} (a full-level sine at {PitchMap().f_max:.0f} Hz steps up to {sine_limit:.4f})")
+    print(f"Whole session replayed: snaps {r.snaps} (session {sc.get('snaps', '?')}), limiter clip blocks "
+          f"{r.clip_blocks} (session {sc.get('clip_blocks', '?')}), non-finite blocks {r.nonfinite_blocks} "
+          f"(session {sc.get('nonfinite_blocks', '?')})")
+    print(f"Wrote {wav_path}")
+    marks = []
+    for i, m in enumerate(res["markers"]):
+        if t_cb[k0] <= m < t_cb[k1 - 1]:
+            wav_t = (int(np.searchsorted(t_cb, m)) - k0) * BLOCK_SIZE / SAMPLE_RATE
+            marks.append(sim.Segment(wav_t, wav_t, None, f"marker {i + 1}"))
+    for j, seg in enumerate(marks):
+        print(f"  line {j + 1} in the PNG = {seg.label}, at {seg.start:.2f} s of the WAV")
+    if seconds <= PNG_MAX_S:
+        png_path = out_dir / f"{name}.png"
+        spectrogram_png(png_path, xs, SAMPLE_RATE, marks, range_db=args.spec_range_db)
+        print(f"Wrote {png_path} (vertical lines: markers)")
+    else:
+        print(f"No PNG for more than {PNG_MAX_S:.0f} s; choose a part with --start / --end (session seconds).")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -255,6 +360,15 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--volume-noise-db", type=float, default=0.4)
     d.add_argument("--seed", type=int, default=7)
     d.set_defaults(func=cmd_dead_zone)
+
+    r = sub.add_parser("replay", help="re-render a mouse_theremin session (.npz) to WAV + PNG")
+    r.add_argument("npz", help="data/faz1/engine_mouse_<timestamp>.npz")
+    r.add_argument("--start", type=float, default=None, help="session time to start at, s (from the first callback)")
+    r.add_argument("--end", type=float, default=None, help="session time to end at, s")
+    r.add_argument("--out-dir", default=str(DEFAULT_OUT))
+    r.add_argument("--name", default=None, help="output file name without suffix (default: from the .npz)")
+    r.add_argument("--spec-range-db", type=float, default=60.0, help="spectrogram colour range")
+    r.set_defaults(func=cmd_replay)
     return parser
 
 

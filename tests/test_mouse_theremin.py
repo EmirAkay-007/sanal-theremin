@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
+from theremin.audio.dsp import Renderer
 from theremin.audio.stats import StatsCollector
 from theremin.control import ControlLoop, MouseSource, Settings, Status
 from theremin.mapping import HandGate, PitchMap, VolumeMap
@@ -217,7 +218,8 @@ class SessionTest(unittest.TestCase):
         pointer = (100 + 400, 50 + 100)                           # u_p 0.5, u_v 0.75
         mouse = MouseSource(cursor=lambda: pointer, right_button=lambda: False)
         gate = HandGate()
-        engine = FakeEngine(period_s=256 / 48000)
+        # As in main(): the renderer starts at the bottom of the range (replay needs it).
+        engine = FakeEngine(renderer=Renderer(initial_log2f=PitchMap().log2f(0.0)), period_s=256 / 48000)
         collector = StatsCollector(engine.ring)
         control = ControlLoop(engine, gate, mouse, Settings())
         app = mt.App(Settings(), np.random.default_rng(0))
@@ -243,7 +245,7 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(sess.pointer_offsets[0], (400 - 300, 100 - 200))
         args = mt.parse_args(["--no-save"])
         info = {"load": "mouse UI (interactive)", "switch_interval_ms": 1.0, "stream_latency_ms": 22.0,
-                "stop_reached": True}
+                "stop_reached": True, "renderer_initial_log2f": PitchMap().log2f(0.0)}
         text, summary = mt.closing_report(app, sess, collector, engine, info, args)
         self.assertIn("[mouse] mouse UI (interactive)", text)
         self.assertIn("markers: 1: ", text)
@@ -269,6 +271,24 @@ class SessionTest(unittest.TestCase):
                 probe.reanalyze([str(Path(d) / "engine_*.npz")], 3.0, 1.0)
             self.assertIn("[mouse] mouse UI (interactive)", out.getvalue())
             self.assertRegex(out.getvalue(), r"mouse +1 ")
+
+            # Replay: the same Params and taus at the same callback times give
+            # what the callbacks rendered. A callback that ran between a log
+            # entry and its assignment (microseconds) may differ for a block.
+            ro = load_tool("render_offline")
+            res = ro.replay_session(Path(f"{base}.npz"))
+            played = engine.fake.signal()
+            n = min(len(played), len(res["x"])) // 256
+            self.assertGreater(n, 300)
+            same = [np.allclose(res["x"][k * 256:(k + 1) * 256], played[k * 256:(k + 1) * 256], atol=1e-6)
+                    for k in range(n)]
+            self.assertGreaterEqual(sum(same) / n, 0.98, f"{sum(same)}/{n}")
+            self.assertEqual(res["renderer"].snaps, engine.counters()["snaps"])
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(ro.main(["replay", f"{base}.npz", "--out-dir", d, "--name", "r"]), 0)
+            self.assertIn("Whole session replayed: snaps", buf.getvalue())
+            self.assertTrue((Path(d) / "r.wav").exists() and (Path(d) / "r.png").exists())
 
 
 if __name__ == "__main__":

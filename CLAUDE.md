@@ -75,7 +75,7 @@ tools/                  one file each, argparse. Phase 0 measurement tools do no
                         separate input/output modes (--test inout),
                         separate input and output streams (--test split)
   render_offline.py     Phase 1: scenario -> WAV + spectrogram PNG (data/faz1/),
-                        tau table, dead-zone report
+                        tau table, dead-zone report, replay of a mouse session
   engine_probe.py       Phase 1 B: headless AudioEngine run, scenarios idle / cpu /
                         gil, lost blocks, callback duration and interval;
                         --reanalyze re-reports saved .npz runs (mouse sessions too)
