@@ -40,7 +40,7 @@ class TestRenderOffline(unittest.TestCase):
                 self.assertEqual(w.getframerate(), 48000)
                 self.assertEqual(w.getnchannels(), 1)
                 self.assertEqual(w.getsampwidth(), 2)
-                self.assertAlmostEqual(w.getnframes() / 48000, 15.0, delta=0.01)
+                self.assertAlmostEqual(w.getnframes() / 48000, 16.0, delta=0.01)
             self.assertGreater((Path(tmp) / "t.png").stat().st_size, 1000)
         self.assertIn("limiter clip blocks 0, non-finite blocks 0, snaps 3", out)
 

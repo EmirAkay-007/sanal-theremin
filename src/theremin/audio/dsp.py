@@ -36,7 +36,14 @@ import math
 
 import numpy as np
 
-from theremin.mapping import LIMITER_CEILING_DBFS, Params, db_to_gain
+from theremin.mapping import (
+    ATTACK_TAU_S,
+    GLIDE_TAU_S,
+    LIMITER_CEILING_DBFS,
+    RELEASE_TAU_S,
+    Params,
+    db_to_gain,
+)
 
 SAMPLE_RATE = 48000
 BLOCK_SIZE = 256
@@ -65,9 +72,9 @@ class Renderer:
         self,
         block_size: int = BLOCK_SIZE,
         fs: float = SAMPLE_RATE,
-        glide_tau_s: float = 0.015,
-        attack_tau_s: float = 0.010,
-        release_tau_s: float = 0.040,
+        glide_tau_s: float = GLIDE_TAU_S,
+        attack_tau_s: float = ATTACK_TAU_S,
+        release_tau_s: float = RELEASE_TAU_S,
         initial_log2f: float = math.log2(440.0),
         ceiling_dbfs: float = LIMITER_CEILING_DBFS,
     ) -> None:

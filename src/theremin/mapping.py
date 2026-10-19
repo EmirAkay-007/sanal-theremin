@@ -25,6 +25,13 @@ G3_HZ = 440.0 * 2.0 ** (-14 / 12)
 # Fixed safety ceiling of the limiter, -6 dBFS (docs/kararlar.md, correction 5).
 LIMITER_CEILING_DBFS = -6.0
 
+# Smoothing time constants (docs/kararlar.md): glide 15 ms (decision 11, kept
+# on 2026-10-19), gain attack 10 ms and release 40 ms. The renderer uses them;
+# HandGate needs the release to estimate the gain after a hand loss.
+GLIDE_TAU_S = 0.015
+ATTACK_TAU_S = 0.010
+RELEASE_TAU_S = 0.040
+
 
 def db_to_gain(db: float) -> float:
     return 10.0 ** (db / 20.0)
@@ -123,10 +130,19 @@ class HandGate:
       - hand present: targets follow the hand.
       - hand lost for up to hold_s: the last targets are held.
       - lost longer: amp target 0, the engine releases; pitch target held.
-      - hand back after the release started: snap_id += 1 (pitch jumps
-        without glide) and amp attacks from where the release left it.
-        Back within the hold: no snap, pitch glides as usual (a snap at
-        full volume would be an audible pitch jump).
+        The release starts at the first update after the hold expired.
+      - hand back within the hold: no snap, the pitch glides.
+      - hand back during or after the release (docs/kararlar.md, 2026-10-19):
+        if the gain has fallen below snap_level (5 % = -26 dB) of the level
+        it was released from, snap_id += 1: the pitch jumps without glide
+        while the note is inaudible, then the gain attacks. Above that
+        level: no snap, the pitch glides and the gain attacks from where
+        the release left it.
+    The gain is not read from the audio thread; it is estimated from the
+    release start time: g/g0 = exp(-(t - t_release) / release_tau_s), the
+    same one-pole curve the renderer runs (release_tau_s must match the
+    renderer's). With the defaults the threshold is reached
+    40 ms * ln(20) = 120 ms after the release started.
     Only this object writes snap_id; the callback only compares it.
     """
 
@@ -135,13 +151,20 @@ class HandGate:
         pitch_map: PitchMap | None = None,
         volume_map: VolumeMap | None = None,
         hold_s: float = 0.100,
+        release_tau_s: float = RELEASE_TAU_S,
+        snap_level: float = 0.05,
     ) -> None:
+        if not 0.0 < snap_level < 1.0:
+            raise ValueError("snap_level must be in (0, 1)")
         self.pitch_map = pitch_map or PitchMap()
         self.volume_map = volume_map or VolumeMap()
         self.hold_s = hold_s
+        self.release_tau_s = release_tau_s
+        self.snap_level = snap_level
         self._snap_id = 0
         self._lost_since: float | None = None
-        self._released = False
+        self._release_t: float | None = None
+        self._release_from = 0.0
         self._last = Params(self.pitch_map.log2f(0.0), 0.0, 0)
         self._first = True
 
@@ -149,24 +172,35 @@ class HandGate:
     def params(self) -> Params:
         return self._last
 
+    def release_ratio(self, t: float) -> float | None:
+        """Estimated gain at t relative to the level released from; None if not releasing."""
+        if self._release_t is None:
+            return None
+        if self.release_tau_s <= 0.0:
+            return 0.0
+        return math.exp(-(t - self._release_t) / self.release_tau_s)
+
     def update(self, t: float, u_p: float | None, u_v: float | None) -> Params:
         """t in seconds; u_p/u_v None means the hand is not detected."""
         if u_p is None or u_v is None:
             if self._lost_since is None:
                 self._lost_since = t
-            if not self._released and t - self._lost_since > self.hold_s:
-                self._released = True
-            if self._released and self._last.amp != 0.0:
+            if self._release_t is None and t - self._lost_since > self.hold_s:
+                self._release_t = t
+                self._release_from = self._last.amp
                 self._last = self._last._replace(amp=0.0)
             return self._last
 
-        if self._first or self._released:
-            # First sighting starts from silence too: no glide from the
-            # initial pitch.
+        if self._first:
+            # First sighting starts from silence: no glide from the initial pitch.
             self._snap_id += 1
+        elif self._release_t is not None:
+            ratio = self.release_ratio(t)
+            if self._release_from == 0.0 or ratio < self.snap_level:
+                self._snap_id += 1
         self._first = False
         self._lost_since = None
-        self._released = False
+        self._release_t = None
         self._last = Params(
             self.pitch_map.log2f(u_p), self.volume_map.gain(u_v), self._snap_id
         )

@@ -92,6 +92,59 @@ class TestHandGate(unittest.TestCase):
         self.assertEqual(back.snap_id, before.snap_id + 1)
         self.assertEqual(back.log2f, PitchMap().log2f(0.2))
 
+    def release_at(self, t_release: float) -> Params:
+        """Hand present until 1.0, lost from 1.0; the release starts exactly at t_release."""
+        before = self.gate.update(0.0, 0.5, 0.8)
+        self.gate.update(1.0, None, None)  # first lost frame
+        released = self.gate.update(t_release, None, None)
+        self.assertEqual(released.amp, 0.0)
+        self.assertAlmostEqual(self.gate.release_ratio(t_release), 1.0)
+        return before
+
+    def test_return_20ms_into_release_glides(self):
+        # Gain still exp(-20/40) = 61 % of the released level: no snap.
+        before = self.release_at(1.2)
+        back = self.gate.update(1.22, 0.2, 0.8)
+        self.assertEqual(back.snap_id, before.snap_id)
+        self.assertGreater(back.amp, 0.0)
+
+    def test_return_150ms_into_release_snaps(self):
+        # exp(-150/40) = 2.4 % < 5 %: snap.
+        before = self.release_at(1.2)
+        back = self.gate.update(1.35, 0.2, 0.8)
+        self.assertEqual(back.snap_id, before.snap_id + 1)
+
+    def test_snap_threshold_is_tau_ln_20(self):
+        # 5 % is reached 40 ms * ln(20) = 119.8 ms after the release started.
+        t_cross = 0.040 * math.log(20)
+        for dt, snaps in ((t_cross - 0.001, False), (t_cross + 0.001, True)):
+            with self.subTest(dt=dt):
+                self.gate = HandGate(hold_s=0.100)
+                before = self.release_at(1.2)
+                back = self.gate.update(1.2 + dt, 0.2, 0.8)
+                self.assertEqual(back.snap_id, before.snap_id + int(snaps))
+
+    def test_snap_level_and_release_tau_are_parameters(self):
+        self.gate = HandGate(hold_s=0.100, release_tau_s=0.080, snap_level=0.5)
+        before = self.release_at(1.2)
+        # exp(-40/80) = 61 % > 50 %: glide.
+        self.assertEqual(self.gate.update(1.24, 0.2, 0.8).snap_id, before.snap_id)
+        self.gate.update(1.5, None, None)
+        self.gate.update(1.62, None, None)  # release starts here
+        # exp(-60/80) = 47 % < 50 %: snap.
+        self.assertEqual(self.gate.update(1.68, 0.3, 0.8).snap_id, before.snap_id + 1)
+
+    def test_return_after_silent_release_snaps(self):
+        # Released from silence (hand in the dead zone): nothing to hear, snap.
+        before = self.gate.update(0.0, 0.5, 0.0)
+        self.gate.update(1.0, None, None)
+        self.gate.update(1.2, None, None)
+        self.assertEqual(self.gate.update(1.21, 0.2, 0.8).snap_id, before.snap_id + 1)
+
+    def test_invalid_snap_level(self):
+        with self.assertRaises(ValueError):
+            HandGate(snap_level=0.0)
+
     def test_params_is_immutable_tuple(self):
         p = Params(9.0, 0.1, 0)
         with self.assertRaises(AttributeError):

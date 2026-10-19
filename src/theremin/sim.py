@@ -70,6 +70,28 @@ class SimConfig:
 PESSIMISTIC_PITCH_NOISE_CENTS = 15.0
 
 
+def _rngs(seed: int) -> tuple[np.random.Generator, np.random.Generator]:
+    """Independent streams for frame intervals and noise.
+
+    Separate streams keep the frame times independent of what the hand does
+    (a lost hand draws no noise), so a scenario can be placed relative to
+    the frames (see default_scenario).
+    """
+    frames, noise = np.random.SeedSequence(seed).spawn(2)
+    return np.random.default_rng(frames), np.random.default_rng(noise)
+
+
+def frame_times(config: SimConfig, duration_s: float, t0: float = 0.0) -> list[float]:
+    """The frame times a CameraSim with this config produces in [t0, duration)."""
+    rng, _ = _rngs(config.seed)
+    times = []
+    t = t0
+    while t < duration_s:
+        times.append(t)
+        t += config.intervals.sample(rng) / 1000.0
+    return times
+
+
 class CameraSim:
     """Samples a hand source at simulated camera frame times.
 
@@ -88,7 +110,7 @@ class CameraSim:
         self.config = config
         self.pitch_map = pitch_map or PitchMap()
         self.volume_map = volume_map or VolumeMap()
-        self.rng = np.random.default_rng(config.seed)
+        self.frame_rng, self.noise_rng = _rngs(config.seed)
         self.next_frame_t = t0
         self.sigma_u_p = self.pitch_map.cents_to_u(config.pitch_noise_cents)
         self.sigma_u_v = config.volume_noise_db / self.volume_map.db_per_u()
@@ -101,15 +123,15 @@ class CameraSim:
         u_p, u_v = hand
         if self.config.vibrato:
             u_p += self.vibrato_u * math.sin(2.0 * math.pi * self.config.vibrato_hz * t)
-        u_p += self.sigma_u_p * float(self.rng.standard_normal())
-        u_v += self.sigma_u_v * float(self.rng.standard_normal())
+        u_p += self.sigma_u_p * float(self.noise_rng.standard_normal())
+        u_v += self.sigma_u_v * float(self.noise_rng.standard_normal())
         return (u_p, u_v)
 
     def poll(self, t: float, hand: Hand) -> tuple[bool, Hand]:
         if t < self.next_frame_t:
             return False, None
         frame_t = self.next_frame_t
-        self.next_frame_t += self.config.intervals.sample(self.rng) / 1000.0
+        self.next_frame_t += self.config.intervals.sample(self.frame_rng) / 1000.0
         # The frame shows the hand at its exposure time, not at poll time.
         return True, self.observe(frame_t, hand)
 
@@ -189,9 +211,27 @@ def _volume_jumps(a: float, b: float, period: float, u_p: float) -> Callable[[fl
     return lambda t: (u_p, a if int(t / period) % 2 == 0 else b)
 
 
-def default_scenario() -> list[Segment]:
-    """Ear-test scenario: silence, sweep, steady note, hand losses, jumps, fades."""
+def release_start(frames: list[float], loss_start: float, hold_s: float) -> float:
+    """Frame time at which HandGate starts the release for a loss starting at loss_start.
+
+    The first frame at or after loss_start sees no hand; the release starts
+    at the first later frame more than hold_s after it.
+    """
+    first_lost = next(f for f in frames if f >= loss_start)
+    return next(f for f in frames if f - first_lost > hold_s)
+
+
+def default_scenario(config: SimConfig = SimConfig(), hold_s: float = 0.100) -> list[Segment]:
+    """Ear-test scenario: silence, sweep, steady note, hand losses, jumps, fades.
+
+    Segments 8 and 10 end a fixed time after the release starts (20 ms and
+    150 ms, in hand time); the camera sees the hand at the next frame. That
+    needs the frame times, so the scenario depends on config.seed.
+    """
     v = 0.8
+    frames = frame_times(config, 20.0)
+    back_a = release_start(frames, 10.0, hold_s) + 0.020
+    back_b = release_start(frames, 11.0, hold_s) + 0.150
     return [
         Segment(0.0, 1.5, _const(0.0, 0.0), "hand down: silence (dead zone)"),
         Segment(1.5, 5.5, lambda t: (t / 4.0, v), "slow 3-octave sweep up"),
@@ -200,13 +240,13 @@ def default_scenario() -> list[Segment]:
         Segment(7.58, 8.5, _const(0.5, v), "back, same place: no snap"),
         Segment(8.5, 9.0, _lost, "hand lost 500 ms: release"),
         Segment(9.0, 10.0, _const(0.2, v), "back elsewhere: snap + attack"),
-        # 220 ms > hold + longest frame interval (56 ms): the release always
-        # starts, and the hand returns while the gain is still decaying.
-        Segment(10.0, 10.22, _lost, "hand lost 220 ms: back during release"),
-        Segment(10.22, 11.0, _const(0.8, v), "back elsewhere: snap at partial gain"),
-        Segment(11.0, 12.5, _jumps(0.2, 0.8, 0.25, v), "fast jumps (2 octaves)"),
-        Segment(12.5, 14.0, lambda t: (0.5, v * (1.0 - t / 1.5)), "fade to the bottom"),
-        Segment(14.0, 15.0, _volume_jumps(v, 0.0, 0.1, 0.5), "fast on/off with the volume hand"),
+        Segment(10.0, back_a, _lost, "hand lost, back 20 ms into the release"),
+        Segment(back_a, 11.0, _const(0.8, v), "back elsewhere, gain still high: glide + attack"),
+        Segment(11.0, back_b, _lost, "hand lost, back 150 ms into the release"),
+        Segment(back_b, 12.0, _const(0.3, v), "back elsewhere, gain below 5 %: snap + attack"),
+        Segment(12.0, 13.5, _jumps(0.2, 0.8, 0.25, v), "fast jumps (2 octaves)"),
+        Segment(13.5, 15.0, lambda t: (0.5, v * (1.0 - t / 1.5)), "fade to the bottom"),
+        Segment(15.0, 16.0, _volume_jumps(v, 0.0, 0.1, 0.5), "fast on/off with the volume hand"),
     ]
 
 
