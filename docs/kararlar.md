@@ -114,3 +114,35 @@ Kaynak: Emir'in 2026-10-19 mesajları. Ölçümler ve Faz 0 özeti: [olcumler.md
 | - | Gecikme hedefi | "30 fps'te < 80 ms" bu kamerayla tutmuyor. Kabul edilebilirlik Faz 3'te çalarak değerlendirilecek. |
 
 Açık kalanlar ve sonraki fazlara notlar: [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6.
+
+---
+
+## 2026-10-19 — Faz 1 kararları
+
+Kaynak: Emir'in Faz 1 önerisine onayı ve cevapları (2026-10-19). Faz 1 mimarisi: [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 3; A'nın uygulama ayrıntıları Bölüm 3.8.
+
+| # | Konu | Karar |
+|---|---|---|
+| - | Faz 1 bölmesi | **3 PR:** A `faz1/dsp-core` (eşleme, saf DSP çekirdeği, kamera simülasyonu, çevrimdışı WAV/spektrogram aracı, donanımsız testler, paket kurulumu); B `faz1/audio-engine` (sounddevice stream'i, paylaşılan durum, istatistik, arayüzsüz ölçüm aracı); C `faz1/mouse-ui` (`tools/mouse_theremin.py`, simülasyonun bağlanması, kulak testleri). |
+| 12 | Perde aralığı | **G3–G6 (196–1568 Hz)**, 3 oktav, ayarlanabilir. Gerekçe: laptop hoparlörü 200 Hz altını zayıf veriyor. |
+| - | En yüksek seviye | **−12 dBFS** (`u_v = 1`): −6 dBFS limiter tavanına 6 dB pay; ses tabanı −52 dBFS. Normal çalmada limiter devreye girmez, yalnızca hata durumunda. |
+| - | Genlik τ | Attack **10 ms**, release **40 ms**. Kulak testinde 5/10/20 ve 20/40/80 ms denenir. |
+| - | El kaybı | **100 ms tut**, sonra release; dönüşte snap + attack. Snap'in hangi dönüşte uygulanacağı aşağıda "PR #3 incelemesi"nde seviye tabanlı kuralla netleşti. |
+| - | Simülasyon gürültüsü | Perde σ **5 cent** (kötümser senaryo 15 cent), ses σ **0,4 dB**; kare aralıkları Faz 0 DSHOW dağılımından (p50 32 ms, ara sıra ~50–60 ms); sabit tohum. Faz 2 ölçümüne kadar yer tutucu. |
+| 15 | Fare eşlemesi | x perde (sol pes), y ses (alt kenar sessiz), pencere dışı = el kaybı. |
+| - | `tools/` kuralı | Yalnızca **Faz 0 ölçüm araçları** bağımsızdır (`src/theremin`'i import etmez). Faz 1 ve sonrasının araçları paketi import eder. |
+| - | Ses tabanında ölü bölge (ek 1) | `u_v`'nin en alt %2–3'ü (parametre) tam sessizlik. Gerekçe: kamera gürültüsüyle el en alttayken `u_v` 0 ile ε arasında gidip gelir; ölü bölge olmadan ses −52 dBFS ile sessizlik arasında sürekli açılıp kapanır. Simülasyonda bu senaryonun testi var. |
+| - | Paket kurulumu (ek 2) | `src/theremin` için `pyproject.toml`; `pip install -e .` (bağımlılıklar `requirements.txt`'de kalır, paket `--no-deps` ile kurulur). Lock dosyaları `pip freeze --exclude-editable` ile üretilir, yoksa lock'a bilgisayara özel yol satırı girer. `setup_venv.ps1`/`.sh` buna göre güncellendi. `requirements-windows.lock`'u Emir ilk kurulumdan sonra yeniden commit'ler. |
+| - | B'nin kabul ölçütü (ek 3) | **Zorunlu:** 10 dk'da 0 underflow, üç senaryoda da (yüksüz, CPU yükü, GIL yükü). **Tanı:** yüksüzde callback süresi p99 < 1 ms; ayrıca callback'ler arası aralık (giriş zamanları farkı) p50/p99/max raporlanır. Gerekçe: GIL beklemesi callback başlamadan önce olur ve callback içindeki süre ölçümüne görünmez; riski aralık ölçümü gösterir (nominal 5,33 ms, tampon ~22 ms). Plan 3.7'deki canlı ölçütün (1 dk, p99 < bloğun %30'u) yerine geçer. |
+
+### PR #3 (Faz 1 A) incelemesi, 2026-10-19
+
+Kaynak: Emir'in PR #3 incelemesi. Windows'ta kurulum ve testler geçti; WAV dinlemesi ve analizi [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 3.8'de.
+
+| # | Konu | Karar |
+|---|---|---|
+| 11 | Glide τ | **15 ms** kalır. Kulakla τ 10/15/30 arasında fark ayırt edilemedi; seçim rakamlara göre: 30 Hz kare basamaklarında 10,4 dB bastırma, 6 Hz vibratonun %87'si korunur. |
+| - | Ölü bölge | **0,03** onaylandı. Çevrimdışı hesap: el en altta dururken dakikada 0 / 0,02 / 0,03 için ~450 / ~35 / 2 açılıp kapanma. |
+| - | Snap kuralı | **Seviye tabanlı.** Tutma süresi içinde dönüş → snap yok, glide. Release sırasında ya da sonrasında dönüş → o anki genlik release'in başladığı seviyenin **%5**'inin (−26 dB) altındaysa snap + attack; üstündeyse snap yok, glide + attack ile kaldığı yerden. Eşik parametre (`snap_level`). Gerekçe: sesin duyulup duyulmadığına bakıyor ve τ değişse de doğru kalıyor; τ_release = 40 ms'de 3τ'ya denk (e^−3 ≈ %5). Simülasyonda iki senaryo ve testi var: release'in 20. ms'sinde dönüş (glide) ve 150. ms'sinde dönüş (snap). |
+| - | Faz 1-C kulak testleri | Müzik kulağı gerektirmez: evet/hayır soruları ("tık duydun mu?", "ses kesildi mi?", "perde sıçradı mı?"). Mümkün olan her şey sayısal ölçütle de doğrulanır. |
+| - | Spektrogram PNG | dB renk lejantı; dinamik aralık 60 dB. |

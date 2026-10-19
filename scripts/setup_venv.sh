@@ -10,8 +10,11 @@
 #      do not leak into the venv. It is not restored on 'deactivate';
 #      open a new terminal for ROS work.
 #   3. Install from requirements-linux.lock if it exists, otherwise from
-#      requirements.txt and write requirements-linux.lock.
-#   4. Run scripts/check_env.py (Python version, sys.path, OpenCV).
+#      requirements.txt and write requirements-linux.lock with
+#      'pip freeze --exclude-editable' (the editable line would hold this
+#      machine's path). Then install the theremin package itself in editable
+#      mode without dependencies: 'pip install --no-deps -e .'.
+#   4. Run scripts/check_env.py (Python version, sys.path, OpenCV, package).
 #
 # sounddevice also needs the system library: sudo apt install libportaudio2
 
@@ -65,9 +68,11 @@ if [[ -f "$LOCK" ]]; then
 else
     echo "[3/4] No lock file; installing from requirements.txt"
     python -m pip install -r requirements.txt
-    python -m pip freeze > "$LOCK"
+    python -m pip freeze --exclude-editable > "$LOCK"
     echo "      Wrote $(basename "$LOCK")"
 fi
+echo "      Installing the theremin package (editable, no dependencies)"
+python -m pip install --no-deps -e "$REPO_ROOT"
 python -m pip show mediapipe | grep -E '^(Version|Requires):'
 
 # 4. Checks

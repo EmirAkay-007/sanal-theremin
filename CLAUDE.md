@@ -6,13 +6,17 @@ Guidance for Claude (and other contributors) working in this repository.
 
 Sanal Theremin: a local, webcam-based theremin. Right hand = continuous pitch,
 left hand = volume. Owner: Emir. Current state: **Phase 0 done** (environment
-and measurements; tools in `tools/`, results in `docs/olcumler.md`), Phase 1
-(audio engine) next; no application code yet.
+and measurements; tools in `tools/`, results in `docs/olcumler.md`).
+**Phase 1** (audio engine played with the mouse) is split into three PRs:
+A `faz1/dsp-core` (pure DSP core, mapping, camera simulation, offline
+renderer), B `faz1/audio-engine` (sounddevice stream, shared state,
+statistics), C `faz1/mouse-ui` (`tools/mouse_theremin.py`, ear tests).
 
 ## Read first
 
 - `docs/arge.md` - research, architecture, model choice, latency budget.
-- `docs/plan-faz0-faz1.md` - Phase 0 steps and Phase 1 audio engine design.
+- `docs/plan-faz0-faz1.md` - Phase 0 steps and Phase 1 audio engine design
+  (section 3; 3.8 = what PR A implemented).
 - `docs/kararlar.md` - decision log. Decisions recorded there are settled;
   do not reopen them without the owner.
 - `docs/olcumler.md` - measured numbers. Never invent measurements.
@@ -27,24 +31,39 @@ English.
 .gitignore
 .vscode/settings.json   only tracked VS Code file
 requirements.txt        direct dependencies, lower bounds
-requirements-*.lock     exact versions per platform (windows now, linux in Phase 3)
+requirements-*.lock     exact versions per platform (windows now, linux in Phase 3),
+                        written with 'pip freeze --exclude-editable'
+pyproject.toml          the theremin package (src layout), no dependencies listed;
+                        installed with 'pip install --no-deps -e .'
 scripts/
   setup_venv.ps1        Windows setup (main platform), ASCII only
   setup_venv.sh         Ubuntu setup (secondary)
-  check_env.py          Python version, sys.path isolation, single OpenCV package
-tools/                  standalone measurement scripts (one file each, argparse,
-                        no imports from src/theremin); run guide: docs/faz0.md
+  check_env.py          Python version, sys.path isolation, single OpenCV package,
+                        theremin importable from src/
+src/theremin/
+  mapping.py            u_p/u_v -> log2 f / gain (G3-G6, -12 dBFS, dead zone),
+                        hand-loss gate (hold, level-based snap, snap_id), Params tuple
+  sim.py                camera simulation: 30 Hz sample-and-hold, noise,
+                        vibrato, hand loss, frame intervals, test scenario
+  audio/dsp.py          pure DSP core: Renderer.render(Params) -> one block
+                        (closed-form smoothing, phase accumulator, limiter)
+  audio/analysis.py     offline analysis (smoothing response, zipper, STFT)
+tools/                  one file each, argparse. Phase 0 measurement tools do not
+                        import src/theremin; Phase 1+ tools do.
+                        Phase 0 run guide: docs/faz0.md
   camera_probe.py       camera format/fps/buffer readback, open time, frame intervals
   cam_latency.py        cam-to-screen latency: automatic flash mode, ms counter mode
   audio_probe.py        WASAPI latency, underflows, loopback click round trip,
                         separate input/output modes (--test inout),
                         separate input and output streams (--test split)
+  render_offline.py     Phase 1: scenario -> WAV + spectrogram PNG (data/faz1/),
+                        tau table, dead-zone report
 tests/                  unittest, hardware-free (python -m unittest discover -s tests)
 docs/                   design documents (Turkish); faz0.md = Phase 0 run guide
 ```
 
-Planned (not created yet): `src/theremin/` (application),
-`models/` (`*.task` files, git-ignored), `data/` (git-ignored).
+Planned (not created yet): the rest of `src/theremin/` (Phase 1 B/C, Phase 2),
+`models/` (`*.task` files, git-ignored). `data/` is git-ignored.
 
 ## Setup and run
 
@@ -68,12 +87,25 @@ python scripts/check_env.py
 ```
 
 The setup scripts install from `requirements-<platform>.lock` when it exists;
-otherwise they install from `requirements.txt` and write the lock file.
+otherwise they install from `requirements.txt` and write the lock file with
+`pip freeze --exclude-editable`. Then they install this repository's package
+with `pip install --no-deps -e .`, so `import theremin` works from the venv
+(tests and Phase 1+ tools need it).
+
+Phase 1 offline renderer (no sound card):
+
+```powershell
+python tools\render_offline.py scenario        # data\faz1\scenario.wav + .png
+python tools\render_offline.py tau-table
+python tools\render_offline.py dead-zone
+```
 
 ## Rules
 
 - Python 3.12, venv + pip. Dependencies go in `requirements.txt` (direct only,
-  lower bound); regenerate the platform lock after changing it.
+  lower bound), not in `pyproject.toml`; regenerate the platform lock after
+  changing it (`pip freeze --exclude-editable`). The Linux lock generated in a
+  cloud session is not committed; the owner commits the Windows lock.
 - Do not add an OpenCV package: mediapipe pulls in `opencv-contrib-python`,
   and two OpenCV packages break `cv2`. `check_env.py` fails if two are
   installed.
@@ -81,7 +113,11 @@ otherwise they install from `requirements.txt` and write the lock file.
   `mp.solutions` API does not exist in current releases.
 - Platform-independent code: `pathlib` for paths, OS-specific code in one place.
 - Audio callback: no locks, I/O, `print`, per-sample Python loops or
-  allocations. See `docs/plan-faz0-faz1.md`, section 3.5.
+  allocations. See `docs/plan-faz0-faz1.md`, section 3.5. `Renderer.render()`
+  follows this (buffers preallocated, `out=` everywhere; a tracemalloc test
+  guards it); keep it that way.
+- `tools/`: Phase 0 measurement tools stay standalone (no `theremin` import);
+  Phase 1 and later tools import the package.
 - Hardware (camera, sound card) is not available in cloud sessions: test what
   runs without it and mark the rest "to be tested on Windows".
 - Git: one branch per step (`faz<N>/<topic>` from `main`), one draft PR,

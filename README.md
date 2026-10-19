@@ -11,12 +11,16 @@ comparison.
 ## Status
 
 **Phase 0 (environment and measurements) is done; Phase 1 (audio engine) is
-next.** The repository holds the setup scripts, the Phase 0 measurement tools
-(`tools/`, run guide in [`docs/faz0.md`](docs/faz0.md)), the measured numbers
-([`docs/olcumler.md`](docs/olcumler.md)) and the design documents. Phase 0
-settled WASAPI shared mode, 256-sample blocks at 48000 Hz and the DSHOW camera
-backend at 640x480 ([`docs/kararlar.md`](docs/kararlar.md)). No application
-code yet.
+in progress.** The repository holds the setup scripts, the Phase 0 measurement
+tools (`tools/`, run guide in [`docs/faz0.md`](docs/faz0.md)), the measured
+numbers ([`docs/olcumler.md`](docs/olcumler.md)) and the design documents.
+Phase 0 settled WASAPI shared mode, 256-sample blocks at 48000 Hz and the
+DSHOW camera backend at 640x480 ([`docs/kararlar.md`](docs/kararlar.md)).
+
+Phase 1 so far: the pure DSP core and mapping (`src/theremin/`), a camera
+simulation, and an offline renderer that writes a WAV and a spectrogram
+without a sound card (`python tools/render_offline.py scenario`). The live
+audio stream and the mouse interface come next.
 
 | Phase | Scope |
 |---|---|

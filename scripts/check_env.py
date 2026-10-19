@@ -6,10 +6,14 @@ Checks:
   1. Python version is 3.12 and the interpreter runs inside a venv.
   2. sys.path holds only venv or base-installation paths, so nothing leaks in
      from PYTHONPATH (e.g. ROS 2 on Ubuntu). sys.path[0] is exempt: it is the
-     script's directory, or '' when run with -c.
+     script's directory, or '' when run with -c. This repository's src/ is
+     allowed too: the editable install of the theremin package
+     ("pip install -e .") puts it on sys.path through a .pth file.
   3. Exactly one package provides cv2. mediapipe depends on
      opencv-contrib-python; a second OpenCV package overwrites the same cv2
      module.
+  4. The theremin package is importable from this repository's src/
+     (editable install done by the setup scripts).
 
 Exit code 0 when all checks pass, 1 otherwise. sounddevice is not imported
 here: on Linux it needs the system library libportaudio2, which is not a
@@ -18,11 +22,15 @@ venv installation error.
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 from importlib import metadata
 from pathlib import Path
 
 REQUIRED_PYTHON = (3, 12)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = REPO_ROOT / "src"
 
 # Every distribution on PyPI that installs a cv2 module.
 OPENCV_PACKAGES = (
@@ -56,7 +64,7 @@ def check_sys_path() -> list[str]:
         Path(p).resolve()
         for p in (sys.prefix, sys.exec_prefix, sys.base_prefix, sys.base_exec_prefix)
     }
-    allowed = sorted(roots)
+    allowed = sorted(roots) + [SRC_DIR]
     foreign = [
         entry
         for entry in sys.path[1:]
@@ -103,6 +111,17 @@ def check_opencv() -> list[str]:
     return []
 
 
+def check_package() -> list[str]:
+    spec = importlib.util.find_spec("theremin")
+    if spec is None or spec.origin is None:
+        return ["The theremin package is not installed. Run: python -m pip install --no-deps -e ."]
+    origin = Path(spec.origin).resolve()
+    print(f"  theremin imported from {origin.parent}")
+    if not _is_within(origin, [SRC_DIR]):
+        return [f"theremin is imported from {origin.parent}, not from {SRC_DIR}."]
+    return []
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]} at {sys.executable}")
     errors: list[str] = []
@@ -110,6 +129,7 @@ def main() -> int:
         ("Python version and venv", check_python),
         ("sys.path isolation", check_sys_path),
         ("OpenCV packages", check_opencv),
+        ("theremin package (editable install)", check_package),
     ):
         print(f"[check] {title}")
         result = check()

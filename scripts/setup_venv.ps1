@@ -8,9 +8,13 @@
 # Steps:
 #   1. py -3.12 -m venv .venv
 #   2. Install from requirements-windows.lock if it exists, otherwise from
-#      requirements.txt and write requirements-windows.lock.
+#      requirements.txt and write requirements-windows.lock with
+#      'pip freeze --exclude-editable' (the editable line would hold this
+#      machine's path). Then install the theremin package itself in editable
+#      mode without dependencies: 'pip install --no-deps -e .'.
 #   3. Show what mediapipe requires (OpenCV comes from mediapipe).
-#   4. Run scripts\check_env.py: Python version, sys.path, OpenCV packages.
+#   4. Run scripts\check_env.py: Python version, sys.path, OpenCV packages,
+#      theremin package.
 #
 # The venv's python.exe is called directly, so this script does not need
 # Activate.ps1. Exit code is non-zero on any failure.
@@ -61,7 +65,7 @@ if (Test-Path $Lock) {
 } else {
     Write-Host '[2/4] No lock file; installing from requirements.txt'
     Invoke-Native $VenvPython @('-m', 'pip', 'install', '-r', $Requirements)
-    $frozen = & $VenvPython -m pip freeze
+    $frozen = & $VenvPython -m pip freeze --exclude-editable
     if ($LASTEXITCODE -ne 0) {
         Write-Host 'ERROR: pip freeze failed.' -ForegroundColor Red
         exit $LASTEXITCODE
@@ -70,6 +74,8 @@ if (Test-Path $Lock) {
     Set-Content -Path $Lock -Value $frozen -Encoding Ascii
     Write-Host '      Wrote requirements-windows.lock (commit it)'
 }
+Write-Host '      Installing the theremin package (editable, no dependencies)'
+Invoke-Native $VenvPython @('-m', 'pip', 'install', '--no-deps', '-e', $RepoRoot)
 
 # 3. What mediapipe pulls in
 Write-Host '[3/4] mediapipe dependencies'
