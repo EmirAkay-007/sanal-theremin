@@ -12,10 +12,13 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import math
 import os
+import re
 import subprocess
 import time
 import sys
+import types
 import unittest
 from pathlib import Path
 
@@ -283,9 +286,6 @@ class TestLoopbackBookkeeping(unittest.TestCase):
                 self.assertAlmostEqual(d, delay * 1000 / 48000, places=6)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestInOutDifferences(unittest.TestCase):
     def test_mode_differences(self):
@@ -476,3 +476,225 @@ class TestFlashEndToEnd(unittest.TestCase):
             # 80 ms latency + up to one 33 ms frame + a few ms of scheduling
             self.assertGreaterEqual(mean_ms, 78, row)
             self.assertLessEqual(mean_ms, 80 + 34 + 10, row)
+
+
+class FakeSplitSD:
+    """Stand-in for sounddevice with a separate input and output stream, each
+    on its own sample clock, run as a discrete-event simulation in perf_counter
+    time (the test patches time.perf_counter to return `now`).
+
+    Output: callback k (first frame n = k * block) enters at
+    t_out0 + n / fs_out + jitter; frame c plays at t_out0 + c / fs_out + L.
+    Input: frame s is captured at t_in0 + s / fs_in; the callback of a block
+    enters after its last frame, + in_latency + jitter. The microphone hears
+    the output `air` seconds after it plays. For each output run the fake
+    records the mean of (play time - callback entry) of its blocks: the
+    application-side output latency the split test should difference.
+    """
+
+    class CallbackStop(Exception):
+        pass
+
+    class _Status:
+        output_underflow = False
+        input_overflow = False
+
+    def __init__(self, out_latency: dict, out_jitter: dict, in_latency=0.012, in_jitter=0.002,
+                 air=0.0004, out_ppm=40.0, in_ppm=-25.0, fs=48000, fail_exclusive=False, seed=0):
+        self.out_latency, self.out_jitter = out_latency, out_jitter
+        self.in_latency, self.in_jitter, self.air = in_latency, in_jitter, air
+        self.fs_out = fs * (1 + out_ppm * 1e-6)
+        self.fs_in = fs * (1 + in_ppm * 1e-6)
+        self.fail_exclusive = fail_exclusive
+        self.rng = np.random.default_rng(seed)
+        self.now = 100.0
+        self.inp = None
+        self.out = None
+        self.history = np.zeros(0, dtype=np.float32)
+        self.app_latency = {"shared": [], "exclusive": []}
+
+    def WasapiSettings(self, exclusive=False):
+        return {"exclusive": exclusive}
+
+    def query_devices(self, index):
+        return {"max_output_channels": 2, "max_input_channels": 2}
+
+    # --- event loop
+    def _next_in(self):
+        i = self.inp
+        if i is None or not i["active"]:
+            return float("inf")
+        return i["t0"] + (i["m"] + 1) * i["block"] / self.fs_in + self.in_latency + i["jit"]
+
+    def _next_out(self):
+        o = self.out
+        if o is None or not o["active"]:
+            return float("inf")
+        return o["t0"] + o["k"] * o["block"] / self.fs_out + o["jit"]
+
+    def _step_in(self):
+        i, o = self.inp, self.out
+        n = i["block"]
+        s = i["m"] * n + np.arange(n)
+        heard = np.zeros(n, dtype=np.float32)
+        if o is not None:
+            capture = i["t0"] + s / self.fs_in
+            c = np.round((capture - self.air - o["t0"] - o["L"]) * self.fs_out).astype(np.int64)
+            ok = (c >= 0) & (c < self.history.size)
+            heard[ok] = 0.1 * self.history[c[ok]]
+        indata = np.zeros((n, 2), dtype=np.float32)
+        indata[:, 0] = heard + self.rng.normal(0, 1e-4, n).astype(np.float32)
+        info = types.SimpleNamespace(inputBufferAdcTime=i["t0"] + s[0] / self.fs_in,
+                                     currentTime=self.now, outputBufferDacTime=0.0)
+        i["m"] += 1
+        i["jit"] = self.rng.uniform(0, self.in_jitter)
+        try:
+            i["callback"](indata, n, info, self._Status())
+        except self.CallbackStop:
+            i["active"] = False
+
+    def _step_out(self):
+        o = self.out
+        n = o["block"]
+        first = o["k"] * n
+        play_time = o["t0"] + first / self.fs_out + o["L"]
+        o["app"].append(play_time - self.now)
+        outdata = np.zeros((n, 2), dtype=np.float32)
+        info = types.SimpleNamespace(outputBufferDacTime=play_time, currentTime=self.now,
+                                     inputBufferAdcTime=0.0)
+        o["k"] += 1
+        o["jit"] = self.rng.uniform(0, o["J"])
+        try:
+            o["callback"](outdata, n, info, self._Status())
+            stop = False
+        except self.CallbackStop:
+            stop = True
+        self.history = np.concatenate([self.history, outdata[:, 0]])
+        if stop:
+            o["active"] = False
+            self.app_latency[o["mode"]].append(float(np.mean(o["app"])))
+            o["finished"]()
+
+    def _run(self, until: float, stop_with_output: bool = False):
+        while True:
+            t_in, t_out = self._next_in(), self._next_out()
+            t = min(t_in, t_out)
+            if t > until:
+                break
+            self.now = t
+            if t_out <= t_in:
+                self._step_out()
+                if stop_with_output and not self.out["active"]:
+                    return
+            else:
+                self._step_in()
+        self.now = max(self.now, until) if until != float("inf") else self.now
+
+    def sleep(self, ms):
+        self._run(self.now + ms / 1000.0)
+
+    # --- streams
+    def InputStream(self, callback, blocksize, extra_settings=None, **kwargs):
+        sd = self
+
+        class _In:
+            latency = 0.022
+
+            def __enter__(self):
+                sd.inp = {"t0": sd.now, "m": 0, "block": blocksize, "callback": callback,
+                          "active": True, "jit": 0.0}
+                sd.out = None
+                sd.history = np.zeros(0, dtype=np.float32)
+                return self
+
+            def __exit__(self, *exc):
+                sd.inp["active"] = False
+                return False
+
+        return _In()
+
+    def OutputStream(self, callback, blocksize, extra_settings=None, finished_callback=None, **kwargs):
+        sd = self
+        mode = "exclusive" if extra_settings["exclusive"] else "shared"
+        if mode == "exclusive" and self.fail_exclusive:
+            raise RuntimeError("Error opening OutputStream: Invalid device [PaErrorCode -9996]")
+
+        class _Out:
+            latency = 0.0057 if mode == "exclusive" else 0.022
+
+            def __enter__(self):
+                sd.out = {"t0": sd.now + 0.05, "k": 0, "block": blocksize, "callback": callback,
+                          "active": True, "jit": 0.0, "L": sd.out_latency[mode],
+                          "J": sd.out_jitter[mode], "mode": mode, "app": [],
+                          "finished": finished_callback or (lambda: None)}
+                sd._run(float("inf"), stop_with_output=True)
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        return _Out()
+
+
+class TestSplitStreams(unittest.TestCase):
+    """--test split: separate input and output streams on perf_counter time."""
+
+    def test_time_at_recovers_frame_time_under_jitter_and_drift(self):
+        fs = 48000 * (1 + 50e-6)
+        rng = np.random.default_rng(1)
+        index = np.arange(0, 5 * 48000, 128, dtype=np.float64)
+        times = 10.0 + index / fs + rng.uniform(0, 0.004, index.size)  # late wake-ups
+        t = audio_probe.time_at(2.0 * 48000, index, times, 48000)
+        # Line through the callbacks: frame time + mean lateness (2 ms).
+        self.assertAlmostEqual(t, 10.0 + 2.0 * 48000 / fs + 0.002, delta=0.0002)
+        self.assertTrue(math.isnan(audio_probe.time_at(9e9, index, times, 48000)))
+
+    def test_mode_stats_gain_and_order(self):
+        sh = audio_probe.split_mode_stats([55.0, 56.0, 57.0])
+        ex = audio_probe.split_mode_stats([40.0, 41.0, float("nan")])
+        self.assertEqual((sh["n"], ex["n"]), (3, 2))
+        self.assertAlmostEqual(sh["mean_ms"], 56.0)
+        self.assertAlmostEqual(sh["std_ms"], 1.0)
+        g = audio_probe.split_gain(sh, ex)
+        self.assertAlmostEqual(g["ms"], 56.0 - 40.5)
+        self.assertAlmostEqual(g["se_ms"], math.sqrt(1.0 / 3 + 0.5 / 2))
+        self.assertEqual(audio_probe.split_order(["shared", "exclusive"], 3),
+                         ["shared", "exclusive"] * 3)
+
+    def run_split(self, sd, argv):
+        from unittest import mock
+        args = audio_probe.parse_args(["--test", "split", "--no-duplex-check"] + argv)
+        with mock.patch("time.perf_counter", lambda: sd.now), \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = audio_probe.run_split(sd, 1, 2, 48000, args)
+        return rc, out.getvalue()
+
+    def test_known_gain_through_fake_streams(self):
+        # Shared output: 25 ms after the callback, callbacks up to 3 ms late.
+        # Exclusive: 6 ms, up to 0.3 ms late. Different clocks on both sides.
+        sd = FakeSplitSD(out_latency={"shared": 0.025, "exclusive": 0.006},
+                         out_jitter={"shared": 0.003, "exclusive": 0.0003})
+        rc, text = self.run_split(sd, ["--blocks", "128", "--runs", "2", "--clicks", "3"])
+        self.assertEqual(rc, 0, text)
+        m = re.search(r"exclusive output gain = RT\(out sh\) - RT\(out ex\) = ([+-][\d.]+)", text)
+        self.assertIsNotNone(m, text)
+        expected = (np.mean(sd.app_latency["shared"]) - np.mean(sd.app_latency["exclusive"])) * 1000
+        self.assertAlmostEqual(float(m.group(1)), expected, delta=0.15, msg=text)
+        # Absolute round trip: app-side output latency + air + input side.
+        runs = re.findall(r"^\| 128 \| \d \| (shared|exclusive) \| ([\d.]+) ", text, re.M)
+        self.assertEqual([r[0] for r in runs], ["shared", "exclusive"] * 2)
+        self.assertIn("printed only, not used", text)
+        self.assertNotIn("unreliable", text)
+
+    def test_failed_output_mode_is_reported_without_fallback(self):
+        sd = FakeSplitSD(out_latency={"shared": 0.025, "exclusive": 0.006},
+                         out_jitter={"shared": 0.003, "exclusive": 0.0003}, fail_exclusive=True)
+        rc, text = self.run_split(sd, ["--blocks", "128", "--runs", "1", "--clicks", "2"])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("out exclusive in shared: FAILED: RuntimeError: Error opening OutputStream", text)
+        self.assertNotIn("exclusive output gain", text)
+        self.assertEqual(len(sd.app_latency["exclusive"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
