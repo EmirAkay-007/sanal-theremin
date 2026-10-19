@@ -15,9 +15,9 @@ Kaynak: Emir'in `faz0-faz1-plan.md` incelemesi.
 |---|---|---|
 | 1 | Ortam aracı | `venv` + `pip` |
 | 4 | Kamera gecikmesi ölçüm yöntemi | Ekranda ms sayacı + telefon fotoğrafı |
-| 6 | Harici 60 fps kamera | Karar Faz 0 rakamlarından sonra |
+| 6 | Harici 60 fps kamera | Karar Faz 0 rakamlarından sonra. **2026-10-19: kapsam dışı** (aşağıda). |
 | 7 | Ses motoru başlangıcı | `sounddevice` + NumPy |
-| 8 | Blok boyutu | 256 örnek (Faz 0 ölçümünden sonra kesinleşir) |
+| 8 | Blok boyutu | 256 örnek (Faz 0 ölçümünden sonra kesinleşir). **2026-10-19'da kesinleşti: 256** (aşağıda). |
 | 14 | Faz 1 tınısı | Yalnızca sinüs |
 | 15 | Fare arayüzü | OpenCV penceresi |
 | 16 | Kamera simülasyon modu | Faz 1'de var |
@@ -35,7 +35,7 @@ Kaynak: Emir'in `faz0-faz1-plan.md` incelemesi.
 | 12 | Perde aralığı | **3 oktav** (≈ 9 cent/px), ayarlanabilir. |
 | 13 | Ses eğrisi ve yönü | Taban **−40 dB**, el aşağı = sessiz. `u_v = 0` tam sessizlik demek. |
 
-Açık kalan, numarasız iki konu: WASAPI shared/exclusive seçimi ve kamera backend'i (DSHOW/MSMF). İkisi de Faz 0'da ölçülüp rakamla karar verilecek.
+Açık kalan, numarasız iki konu: WASAPI shared/exclusive seçimi ve kamera backend'i (DSHOW/MSMF). İkisi de Faz 0'da ölçülüp rakamla karar verilecek. **2026-10-19'da kapandı: shared, DSHOW** (aşağıda).
 
 ### Düzeltmeler
 
@@ -96,14 +96,21 @@ Kaynak: Emir'in Thread 2 önerisine onayı ve cevapları. Çalıştırma rehberi
 
 ---
 
-## 2026-10-19 — Faz 0 oturum 3 kararları
+## 2026-10-19 — Faz 0 oturum 3 ve kapanış kararları
 
-Kaynak: Emir'in 2026-10-19 oturum mesajı. Ölçümler: [olcumler.md](olcumler.md) Oturum 3.
+Kaynak: Emir'in 2026-10-19 mesajları. Ölçümler ve Faz 0 özeti: [olcumler.md](olcumler.md) Oturum 3 ve "Faz 0 özeti".
 
 | # | Konu | Karar |
 |---|---|---|
 | 9 | Örnekleme hızı | **48000 Hz** kesinleşti: çıkış (Realtek hoparlör, 24 bit 48000 Hz) ve giriş (Intel SST mikrofon dizisi, 16 bit 48000 Hz) cihazlarının Windows varsayılan biçimi. |
 | - | `audio_probe.py --test split` (ayrı stream yöntemi) | Emir'in şartlarıyla onaylandı: (1) zaman, callback girişlerindeki `time.perf_counter()` ve blok içi örnek indekslerinden; PortAudio'nun gecikme tahminleri ve time_info DAC/ADC zamanları hesaba girmez, yalnız yan yana yazılır. (2) Giriş sabit: [18] üzerinde shared InputStream; çıkış [15] üzerinde ayrı OutputStream, shared veya exclusive. (3) Asıl sonuç fark: exclusive çıkış kazancı = RT(out sh) − RT(out ex). (4) Her çıkış modu 3 kez, sıra değişerek (sh, ex, sh, ex, sh, ex); çalıştırma başına ortalama, mod başına ortalama ± çalıştırmalar arası std, fark ± belirsizlik. (5) Ayrı stream (sh) sonucu duplex (sh, sh) ile yan yana; fark yöntemin ofseti. (6) Bloklar 128 ve 256; underflow raporlanır; sentetik testler bilinen gecikme ve callback jitter'ıyla. (7) Kombinasyon açılmazsa başka yönteme geçilmez, hata metni Emir'e iletilir. |
 | - | Duplex (çıkış ex, giriş sh) ölçümü | Duplex yolu, uygulamanın kullanacağı tek başına exclusive çıkış yolunu temsil etmez (2026-10-19 inout: duplex çıkış 34,67 ms, yalnız-çıkış 5,67 ms). Exclusive çıkış kazancı ayrı stream yöntemiyle ölçülür. |
+| - | Kamera backend'i | **DSHOW.** Kopya kare yok; en kötü durum 87 ms'ye karşı MSMF'de 112 ms. |
+| - | Çözünürlük | **640×480** ile başlanır. 720p Faz 2'de MediaPipe yükü ve titremeyle karşılaştırılır (açık). |
+| 6 | Harici kamera | **Kapsam dışı** (donanım alınmayacak). Dahili 30 fps kamerayla devam. |
+| 8 | Blok boyutu | **256.** |
+| 9 | Örnekleme hızı | **48000 Hz** (kesin). |
+| - | WASAPI modu | **Shared.** Exclusive ölçümle reddedildi: 65–70 ms daha yavaş, diğer sesleri de kesiyor. |
+| - | Gecikme hedefi | "30 fps'te < 80 ms" bu kamerayla tutmuyor. Kabul edilebilirlik Faz 3'te çalarak değerlendirilecek. |
 
-Açık kalanlar: blok boyutu (karar 8), WASAPI modu ve kamera backend'i Faz 0 özetinde kesinleşecek; kamera backend'inde eğilim DSHOW.
+Açık kalanlar ve sonraki fazlara notlar: [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6.

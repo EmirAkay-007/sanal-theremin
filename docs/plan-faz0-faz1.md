@@ -312,7 +312,7 @@ Bununla:
 | 5 | Ana platform | Windows 11; Ubuntu ölçümü Faz 3'ten sonra |
 | 6 | Harici 60 fps kamera | Faz 0 rakamlarından sonra |
 
-Ölçümle karar verilecek (açık): WASAPI shared / exclusive; kamera backend'i DSHOW / MSMF.
+Ölçümle karar verilecek (açık): WASAPI shared / exclusive; kamera backend'i DSHOW / MSMF. **2026-10-19 Faz 0 kapanışında karar verildi:** WASAPI shared, kamera DSHOW 640×480, harici kamera kapsam dışı (6), blok 256 (8), 48000 Hz (9); ayrıntı [kararlar.md](kararlar.md).
 
 ### Faz 1
 
@@ -355,9 +355,11 @@ Avuç merkezi gibi n noktanın ortalamasının gürültüyü ~√n azaltacağı 
   - Gerekçe: normal durum (telafi kapalı) 28,8–29,9 fps / p50 32 ms; arıza (telafi açık) 15–20 fps / p50 48–64 ms. Eşik iki bölgenin ortasında ve her iki tarafa ~4–5 fps / ~8 ms pay bırakıyor.
   - İki ölçüt birlikte: fps kopya karelerle yanıltılabiliyor, p50 tek tük gecikmelere duyarsız.
   - Uyarı mesajı kullanıcıya düşük ışık telafisini kapatmasını söylesin ve [faz0.md](faz0.md) 3.3'teki adımı göstersin. Kare sayısına bakılmaz: MSMF kare kopyalayarak ortalamayı 30 fps'te tutabiliyor (oturum 2'de 300 karenin 11–12'si kopya), düşüş ancak benzersiz karelerle yakalanır.
-- **Faz 2/3, pozlamayı uygulama mı sabitlesin? (Emir, 2026-10-19; karar değil).** Oturum 3'te düşük ışık telafisi kapalıyken de kamera koyu bir sahneye bakınca 19,96 fps'e (p50 48 ms) indi; aynı yerde beyaz sahneyle 29,95 fps (p50 32 ms). fps'i odanın ışığı değil, kameranın gördüğü sahnenin parlaklığı belirliyor; değerler basamaklı (30 / 20 / 15 fps). Hipotez: 50 Hz titreme önleme, pozlamayı 10 ms katlarında seçiyor ([olcumler.md](olcumler.md) Oturum 3).
+- **Faz 2, pozlamayı kısa sabitlemek (Emir, 2026-10-19; karar değil).** Kazancı: gecikme ve hareket bulanıklığı azalır. Koyu/gürültülü görüntünün MediaPipe'a etkisi ölçülecek. Gerekçe ve ilk not: Oturum 3'te düşük ışık telafisi kapalıyken de kamera koyu bir sahneye bakınca 19,96 fps'e (p50 48 ms) indi; aynı yerde beyaz sahneyle 29,95 fps (p50 32 ms). fps'i odanın ışığı değil, kameranın gördüğü sahnenin parlaklığı belirliyor; değerler basamaklı (30 / 20 / 15 fps). Hipotez: 50 Hz titreme önleme, pozlamayı 10 ms katlarında seçiyor ([olcumler.md](olcumler.md) Oturum 3).
   - Seçenek: uygulama otomatik pozlamayı kapatıp pozlamayı kendisi sabitler (`CAP_PROP_AUTO_EXPOSURE` / `CAP_PROP_EXPOSURE`).
   - Artısı: fps ışıktan bağımsız olur, hareket bulanıklığı azalır.
   - Eksisi: görüntü koyu ve gürültülü olur.
   - MediaPipe'ın koyu ve gürültülü görüntüye dayanıklılığı Faz 2'de ölçülecek; karar o rakamla.
   - İlişkili: yukarıdaki Faz 3 fps uyarısı, telafi kapalıyken koyu sahnede de tetiklenir (19,96 fps < 25, p50 48 ms > 40). Uyarı metninin yalnız telafiyi mi, sahne parlaklığını da mı söyleyeceği o zaman belirlenir.
+- **Faz 1/4, glide τ ve One Euro parametreleri (Emir, 2026-10-19; karar değil).** Gecikme bütçesiyle birlikte seçilecek ([olcumler.md](olcumler.md) "Faz 0 özeti": toplam ~110 ms, en büyük kalem kamera).
+- **Faz 4, kontrol sinyalinde kısa vadeli öngörü (Emir, 2026-10-19; karar değil).** El hızından ~20–30 ms ileri tahmin; deney. Hedefi aşma riski ölçülecek.

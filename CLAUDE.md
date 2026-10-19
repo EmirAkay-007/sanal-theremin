@@ -5,8 +5,9 @@ Guidance for Claude (and other contributors) working in this repository.
 ## Project
 
 Sanal Theremin: a local, webcam-based theremin. Right hand = continuous pitch,
-left hand = volume. Owner: Emir. Current state: **Phase 0** (environment and
-measurements); measurement tools are in `tools/`, no application code yet.
+left hand = volume. Owner: Emir. Current state: **Phase 0 done** (environment
+and measurements; tools in `tools/`, results in `docs/olcumler.md`), Phase 1
+(audio engine) next; no application code yet.
 
 ## Read first
 

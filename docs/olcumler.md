@@ -17,6 +17,7 @@ Her ölçüm oturumu için bir satır. Ölçümler prizde ve hep aynı güç mod
 | 2026-10-14 (oturum 1'den sonra) | evet | En iyi performans | - | - | Kamera oturumu 2 (`camera_probe.py` kopya kare sayacıyla, çalıştırma 12–16); telafi kapalı, oda + masa lambası. Ham çıktı: `data\faz0\kamera2.txt`. |
 | 2026-10-19 | evet | En iyi performans | kapalı (hoparlör + mikrofon; mikrofonda Voice Clarity dahil) | hoparlör + mikrofon | Oturum 3: kamera yeniden kontrolü, sahne parlaklığı testi, `cam_latency.py` (flash + counter), ses (`audio_probe.py`, 6 kombinasyon). Telafi 5 gün sonra hâlâ kapalıydı. Harici monitör 180 Hz, "Genişlet" modu; laptop kamerası monitöre bakıyor, mesafe 45–50 cm; ayna ve `--mirror` yok. Ses seviyesi ~50; şarj sırasında fan sesi vardı. Ham çıktı: `data\faz0\gecikme.txt`, `data\faz0\ses.txt`. |
 | 2026-10-19 (oturum 3 devamı) | | | | hoparlör + mikrofon | `audio_probe.py --test inout`, cihazlar [15] / [18]. Aynı oturumun devamı; koşullar ayrıca not edilmedi. Ham çıktı: `data\faz0\ses2.txt`. |
+| 2026-10-19 (oturum 3, ayrı stream) | | | | hoparlör + mikrofon | `audio_probe.py --test split`, cihazlar [15] / [18]. Aynı oturumun devamı; koşullar ayrıca not edilmedi. Ham çıktı: `data\faz0\ses3.txt`. |
 
 ### Sistem
 
@@ -151,7 +152,7 @@ Flash modu için çapraz kontrol (3–5 fotoğraf). Gecikme = canlı sayaç − 
    - 1308 ms takılma: pencerenin monitöre sürüklendiği an (Windows taşıma sırasında pencerenin çizim döngüsünü durdurur). Fotoğraflar sonra çekildi.
    - 26,9 fps: counter modunda soldaki büyük alan hep siyah; sahneyi karartıp kamerayı zaman zaman 20 fps'e düşürmüş olabilir (sahne parlaklığı bulgusu).
 
-Özet: kamera + ekran ≈ 69 ms (DSHOW 640×480, 180 Hz monitör). DSHOW ile MSMF ortalamada yakın (69 / 73 ms), ama MSMF'nin en kötü durumu ~25 ms daha uzun (112 / 87 ms); bu kopya kare bulgusuyla uyumlu. 720p'nin gecikme maliyeti ~2 ms, belirsizlik içinde. Backend kararı Faz 0 özetinde verilecek; eğilim DSHOW.
+Özet: kamera + ekran ≈ 69 ms (DSHOW 640×480, 180 Hz monitör). DSHOW ile MSMF ortalamada yakın (69 / 73 ms), ama MSMF'nin en kötü durumu ~25 ms daha uzun (112 / 87 ms); bu kopya kare bulgusuyla uyumlu. 720p'nin gecikme maliyeti ~2 ms, belirsizlik içinde. Backend kararı Faz 0 özetinde verilecek; eğilim DSHOW. (2026-10-19: DSHOW seçildi, [kararlar.md](kararlar.md).)
 
 ### Ses: WASAPI (`tools/audio_probe.py`)
 
@@ -206,22 +207,49 @@ Farklar (ms; ± iki çalıştırmanın std'lerinin karesel toplamı). Exclusive 
 - Tekrarlanabilirlik: aynı (sh, sh) ayarı Oturum 3'ün ilk ses ölçümünde 52,29 / 58,18 ms, şimdi 55,64 / 56,98 ms (blok 128 / 256). Ölçüm içi std ~0, ölçümler arası ~±3 ms.
 - Sonraki ölçüm: ayrı giriş ve çıkış stream'i (aşağıda, `--test split`).
 
-### Ses: ayrı giriş ve çıkış stream'i (`tools/audio_probe.py --test split`)
+### Ses: Oturum 3 — ayrı stream (`tools/audio_probe.py --test split`)
 
 Giriş [18] üzerinde shared InputStream (her çalıştırmada aynı), çıkış [15] üzerinde ayrı OutputStream (shared veya exclusive). Gidiş-dönüş, callback girişlerindeki `time.perf_counter()` ve kare indeksleriyle ölçülür; PortAudio'nun tahminleri hesaba girmez, yalnız yan yana yazılır. Mutlak değer yöntemin kendi ofsetini içerir; asıl sonuç fark. Yöntem: [faz0.md](faz0.md) 4.6.
 
 Çalıştırmalar (sıra sh, ex, sh, ex, sh, ex). "stream.latency / PortAudio": stream'in bildirdiği gecikme / time_info'daki DAC (çıkış) veya ADC (giriş) zamanından PortAudio'nun tahmini; ikisi de hesaba girmez.
 
+2026-10-19, `data\faz0\ses3.txt`. "Not" sütunu aracın çıktısından: çıkışın girişe göre saat farkı (ppm) ve callback girişlerinin zaman doğrusundan sapması (jitter, std / maks, ms).
+
 | Blok | # | Çıkış modu | Gidiş-dönüş ort. (min–maks) (ms) | Std (ms) | Güvenilirlik | Underflow / overflow | Çıkış stream.latency / PortAudio (ms) | Giriş stream.latency / PortAudio (ms) | Not |
 |---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | |
+| 128 | 1 | shared | 68.31 (68.16-68.49) | 0.10 | 10/10, min 39.2 dB | 0 / 0 | 22.00 / 14.67 | 22.00 / -12.67 | saat +2 ppm; jitter çıkış 2,95 / 11,55, giriş 2,96 / 10,54 |
+| 128 | 2 | exclusive | 132.96 (132.86-133.06) | 0.06 | 10/10, min 38.9 dB | 0 / 0 | 5.67 / 8.33 | 22.00 / -12.67 | saat +474 ppm; jitter çıkış 1,72 / 6,94, giriş 5,82 / 29,56 |
+| 128 | 3 | shared | 68.03 (67.96-68.08) | 0.04 | 10/10, min 38.9 dB | 0 / 0 | 22.00 / 14.67 | 22.00 / -12.67 | saat −7 ppm; jitter çıkış 2,93 / 10,74, giriş 2,94 / 8,19 |
+| 128 | 4 | exclusive | 132.78 (132.73-132.87) | 0.04 | 10/10, min 39.0 dB | 0 / 0 | 5.67 / 8.33 | 22.00 / -12.67 | saat +497 ppm; jitter çıkış 1,72 / 6,40, giriş 5,86 / 29,39 |
+| 128 | 5 | shared | 68.25 (68.11-68.41) | 0.09 | 10/10, min 38.7 dB | 0 / 0 | 22.00 / 14.67 | 22.00 / -12.67 | saat −21 ppm; jitter çıkış 2,93 / 8,67, giriş 2,98 / 10,08 |
+| 128 | 6 | exclusive | 132.31 (132.15-132.47) | 0.10 | 10/10, min 38.8 dB | 0 / 0 | 5.67 / 8.33 | 22.00 / -12.67 | saat +640 ppm; jitter çıkış 1,71 / 6,25, giriş 7,01 / 36,00 |
+| 256 | 1 | shared | 66.48 (66.26-66.65) | 0.11 | 10/10, min 38.9 dB | 0 / 0 | 22.00 / 12.00 | 22.00 / -10.00 | saat −3 ppm; jitter çıkış 3,23 / 9,33, giriş 2,95 / 7,65 |
+| 256 | 2 | exclusive | 137.38 (137.31-137.46) | 0.04 | 10/10, min 38.9 dB | 0 / 0 | 8.33 / 12.33 | 22.00 / -10.00 | saat +639 ppm; jitter çıkış 2,48 / 7,66, giriş 7,22 / 37,12 |
+| 256 | 3 | shared | 66.06 (65.97-66.16) | 0.06 | 10/10, min 38.9 dB | 0 / 0 | 22.00 / 12.00 | 22.00 / -10.00 | saat −18 ppm; jitter çıkış 3,27 / 7,87, giriş 2,95 / 6,58 |
+| 256 | 4 | exclusive | 136.47 (136.33-136.67) | 0.12 | 10/10, min 38.6 dB | 0 / 0 | 8.33 / 12.33 | 22.00 / -10.00 | saat +505 ppm; jitter çıkış 2,48 / 8,05, giriş 6,10 / 31,80 |
+| 256 | 5 | shared | 65.20 (65.01-65.32) | 0.10 | 10/10, min 38.9 dB | 0 / 0 | 22.00 / 12.00 | 22.00 / -10.00 | saat +4 ppm; jitter çıkış 3,32 / 9,19, giriş 2,97 / 9,06 |
+| 256 | 6 | exclusive | 136.32 (136.21-136.45) | 0.06 | 10/10, min 38.6 dB | 0 / 0 | 8.33 / 12.33 | 22.00 / -10.00 | saat +544 ppm; jitter çıkış 2,48 / 6,69, giriş 6,25 / 38,88 |
 
 Blok başına. Mod: çalıştırma ortalamalarının ortalaması ± çalıştırmalar arası std (n). Kazanç ± standart hata: √(s_sh²/n_sh + s_ex²/n_ex). Yöntem ofseti = ayrı stream RT(çıkış sh) − aynı oturumdaki duplex (sh, sh) RT.
 
 | Blok | RT çıkış shared (ms) | RT çıkış exclusive (ms) | Exclusive çıkış kazancı RT(sh) − RT(ex) (ms) | Duplex (sh, sh) RT (ms) | Yöntem ofseti (ms) | Not |
 |---|---|---|---|---|---|---|
-| 128 | | | | | | |
-| 256 | | | | | | |
+| 128 | 68.20 +- 0.15 (n 3) | 132.69 +- 0.33 (n 3) | -64.49 +- 0.21 | 61.44 | +6.76 | Duplex kontrolünün kendi std'si 3,00 ms |
+| 256 | 65.91 +- 0.65 (n 3) | 136.72 +- 0.57 (n 3) | -70.81 +- 0.50 | 62.92 | +3.00 | Duplex kontrolünün kendi std'si 4,00 ms |
+
+### Ses — ayrı stream bulguları (Oturum 3, 2026-10-19, Emir)
+
+Sonuç: exclusive çıkış bu donanımda daha **yavaş**.
+
+- Gidiş-dönüş (giriş hep shared): blok 128 → shared 68,20 ± 0,15 / exclusive 132,69 ± 0,33 ms; blok 256 → shared 65,91 ± 0,65 / exclusive 136,72 ± 0,57 ms.
+- Exclusive "kazancı" −64,5 ± 0,2 / −70,8 ± 0,5 ms. Çalıştırmalar arası sapma ≤1 ms (std 0,15–0,65 ms; çalıştırma ortalamalarının aralığı en çok 1,28 ms, blok 256 shared); sonuç sağlam. Duplex'teki +82 ms ile aynı yönde.
+- PortAudio'nun exclusive için bildirdiği 5,67 / 8,33 ms gerçek callback→hoparlör yolunu yansıtmıyor. Exclusive çıkış saati mikrofona göre ~500 ppm farklı (474–640 ppm; shared'da ~0, −21…+4 ppm); sürücü bu modda ses motorunu atlayıp kendi, daha uzun tamponlu yolunu kullanıyor gibi.
+- Shared'da blok 128 ile 256 farkı (~2 ms) ölçümler arası ±3 ms değişkenliğin içinde. Yöntem ofseti (split − duplex) +6,8 / +3,0 ms.
+
+Ham veride (Claude, 2026-10-19; yorum değil):
+- Çıkış exclusive iken giriş callback'lerinin jitter'ı büyüyor: std 5,8–7,2 ms, maks 29–39 ms. Çıkış shared iken std 2,9–3,0 ms, maks 6,6–10,5 ms.
+- Duplex kontrol ölçümlerinin çalıştırma içi std'si 3,00 / 4,00 ms; önceki duplex (sh, sh) ölçümlerinde 0,00–0,01 ms idi. Yöntem ofseti bu belirsizliği taşıyor. Araç duplex kontrolünde tık tık değerleri yazmadığı için sebebi ham çıktıdan görülmüyor.
+- PortAudio'nun giriş tahmini (current − ADC zamanı) negatif: −12,67 / −10,00 ms. time_info'daki ADC zamanı bu sürücüde anlamlı bir gecikme vermiyor; hesaba girmediği için sonucu etkilemiyor.
 
 ### LatencyMon (çıtırtı görülürse)
 
@@ -231,10 +259,17 @@ Blok başına. Mod: çalıştırma ortalamalarının ortalaması ± çalıştır
 
 ### Faz 0 özeti
 
-- **Ne ölçüldü:**
-- **Sonuç:**
-- **Kesinleşen değerler:** blok boyutu = , örnekleme hızı = 48000 Hz (karar 9, 2026-10-19), WASAPI modu = , kamera backend'i =
-- **Sıradaki adım:**
+Emir, 2026-10-19. Kararlar: [kararlar.md](kararlar.md) "2026-10-19 — Faz 0 oturum 3 ve kapanış kararları".
+
+- **Ne ölçüldü:** kameranın modları, fps'i ve kare aralıkları (DSHOW / MSMF, MSMF HW dönüşümleri açık / kapalı, 640×480 / 1280×720, düşük ışık telafisi, oda ışığı ve sahne parlaklığı; oturum 1–3); cam-to-screen gecikmesi (flash modu, counter + telefon fotoğrafıyla çapraz kontrol; oturum 3); WASAPI ses yolu (shared / exclusive, blok 128 / 256 / 512: `stream.latency`, underflow, duplex loopback; giriş ve çıkış modu ayrı; ayrı giriş ve çıkış stream'i; oturum 3). LatencyMon gerekmedi: hiçbir ölçümde underflow yok.
+- **Sonuç — gecikme bütçesi:**
+  - Kamera ~60 ms (ölçülen kamera + ekran 69 ms, 180 Hz monitörde ekran ~5–10 ms)
+  - MediaPipe ~10 ms (tahmin; Faz 2)
+  - Filtre + glide ~15 ms (tasarım)
+  - Ses çıkışı shared ~25–30 ms (bildirilen 22 ms + birkaç ms; shared'da bildirilen ile ölçülen tutarlı)
+  - Toplam ~110 ms. En büyük kalem kamera.
+- **Kesinleşen değerler:** blok boyutu = 256 (karar 8), örnekleme hızı = 48000 Hz (karar 9), WASAPI modu = shared, kamera backend'i = DSHOW, çözünürlük = 640×480 ile başlanır (720p Faz 2'de karşılaştırılır).
+- **Sıradaki adım:** Faz 1 — ses motoru.
 
 ---
 
