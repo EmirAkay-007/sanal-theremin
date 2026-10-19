@@ -51,7 +51,8 @@ src/theremin/
   audio/analysis.py     offline analysis (smoothing response, zipper, STFT)
   audio/engine.py       AudioEngine: sounddevice OutputStream around Renderer,
                         shared Params, allocation-free callback, start attack /
-                        stop release; sounddevice imported lazily
+                        stop release, GIL switch interval 1 ms while running;
+                        sounddevice imported lazily
   audio/stats.py        callback ring (entry time, duration, underflow) and the
                         collector thread that drains it (percentiles)
 tools/                  one file each, argparse. Phase 0 measurement tools do not
@@ -65,7 +66,8 @@ tools/                  one file each, argparse. Phase 0 measurement tools do no
   render_offline.py     Phase 1: scenario -> WAV + spectrogram PNG (data/faz1/),
                         tau table, dead-zone report
   engine_probe.py       Phase 1 B: headless AudioEngine run, scenarios idle / cpu /
-                        gil, underflows, callback duration and interval
+                        gil, lost blocks, callback duration and interval;
+                        --reanalyze re-reports saved .npz runs
 tests/                  unittest, hardware-free (python -m unittest discover -s tests)
 docs/                   design documents (Turkish); faz0.md = Phase 0 run guide
 ```
@@ -113,6 +115,7 @@ Phase 1 B engine probe (Windows, sound card; guide in `docs/faz1.md`):
 ```powershell
 python tools\engine_probe.py --list
 python -u tools\engine_probe.py --output-device 15 --scenario all   # 3 x 10 min
+python tools\engine_probe.py --reanalyze data\faz1\engine_*.npz      # no sound card
 ```
 
 ## Rules

@@ -24,10 +24,11 @@ import numpy as np
 
 from theremin.audio.dsp import BLOCK_SIZE, SAMPLE_RATE, Renderer
 from theremin.audio.engine import AudioEngine, release_time_s
-from theremin.audio.stats import CallbackRing, Percentiles, StatsCollector
+from theremin.audio.stats import CallbackRing, Percentiles, StatsCollector, count_blocks
 from theremin.mapping import RELEASE_TAU_S, Params, db_to_gain
 
 N = BLOCK_SIZE
+PERIOD = BLOCK_SIZE / SAMPLE_RATE
 PEAK = db_to_gain(-12.0)
 OK = SimpleNamespace(output_underflow=False)
 UNDERFLOW = SimpleNamespace(output_underflow=True)
@@ -35,6 +36,21 @@ UNDERFLOW = SimpleNamespace(output_underflow=True)
 
 def outbuf(channels: int = 2) -> np.ndarray:
     return np.full((N, channels), 9.0, dtype=np.float32)
+
+
+def schedule(duration_s: float, skip: list[tuple[int, int]] = (), seed: int = 3) -> np.ndarray:
+    """Synthetic callback entry times: nominal period, 0-3 ms jitter, a burst
+    of 4 callbacks at start-up (buffer priming), and `skip` = (index, count)
+    blocks that never got a callback."""
+    rng = np.random.default_rng(seed)
+    n = int(duration_s / PERIOD)
+    t = np.arange(n) * PERIOD + rng.uniform(0.0, 0.003, n)
+    keep = np.ones(n, dtype=bool)
+    for i, cnt in skip:
+        keep[i:i + cnt] = False
+    t = t[keep]
+    burst = np.array([0.0, 0.0001, 0.0002, 0.0003])
+    return np.sort(np.concatenate([burst, t + 0.001]))
 
 
 class FakeStream:
@@ -257,6 +273,44 @@ class StartStopTest(unittest.TestCase):
         finally:
             eng.stop()
 
+    def test_switch_interval_set_on_start_and_restored_on_stop(self):
+        before = sys.getswitchinterval()
+        try:
+            sys.setswitchinterval(0.005)
+            eng = FakeEngine()
+            eng.start()
+            self.assertAlmostEqual(sys.getswitchinterval(), 0.001)
+            eng.stop()
+            self.assertAlmostEqual(sys.getswitchinterval(), 0.005)
+            eng = FakeEngine(switch_interval_s=0.0025)
+            eng.start()
+            self.assertAlmostEqual(sys.getswitchinterval(), 0.0025)
+            eng.stop()
+            eng = FakeEngine(switch_interval_s=None)       # leave it alone
+            eng.start()
+            self.assertAlmostEqual(sys.getswitchinterval(), 0.005)
+            eng.stop()
+            self.assertAlmostEqual(sys.getswitchinterval(), 0.005)
+        finally:
+            sys.setswitchinterval(before)
+
+    def test_switch_interval_restored_when_open_fails(self):
+        before = sys.getswitchinterval()
+        try:
+            sys.setswitchinterval(0.005)
+            eng = AudioEngine()
+
+            def fail():
+                raise OSError("no device")
+
+            eng._open_stream = fail
+            with self.assertRaises(OSError):
+                eng.start()
+            self.assertAlmostEqual(sys.getswitchinterval(), 0.005)
+            self.assertIsNone(eng.stream)
+        finally:
+            sys.setswitchinterval(before)
+
     def test_release_time(self):
         self.assertAlmostEqual(release_time_s(PEAK, db_to_gain(-100.0), 0.040), 0.040 * math.log(10 ** 4.4))
         self.assertEqual(release_time_s(1e-6, 1e-5, 0.04), 0.0)
@@ -295,7 +349,7 @@ class StatsTest(unittest.TestCase):
             ring.push(t, 0.0002, k == 35)
             t += period
         col.drain()
-        s = col.summary()
+        s = col.summary(PERIOD)
         self.assertEqual(s.callbacks, 40)
         self.assertEqual(s.lost, 0)
         _, _, _, i = col.arrays()
@@ -317,10 +371,38 @@ class StatsTest(unittest.TestCase):
             time.sleep(0.005)
         eng.stop()
         col.stop()
-        s = col.summary()
+        s = col.summary(PERIOD)
         self.assertEqual(s.callbacks, eng.callbacks)
         self.assertEqual(s.lost, 0)
         self.assertEqual(s.underflows, 0)
+
+    def test_block_count_regular_stream_with_startup_burst(self):
+        t = schedule(600.0)
+        b = count_blocks(t, PERIOD)
+        self.assertLess(abs(b.lost), 1.0)
+        self.assertAlmostEqual(b.anchor_s, 1.0, delta=0.01)
+        # Counting from the very first callback, the start-up burst shows up
+        # as callbacks the elapsed time does not explain.
+        self.assertLess(count_blocks(t, PERIOD, skip_start_s=0.0).lost, -3.0)
+
+    def test_block_count_finds_skipped_blocks(self):
+        t = schedule(600.0, skip=[(30_000, 3), (60_000, 50), (90_000, 1)])
+        b = count_blocks(t, PERIOD)
+        self.assertAlmostEqual(b.lost, 54, delta=1.0)
+        self.assertAlmostEqual(b.lost_s, 54 * PERIOD, delta=PERIOD)
+        # A late callback that is made up for (burst afterwards) is no loss.
+        late = schedule(60.0)
+        late[5000:5004] += 0.015
+        self.assertLess(abs(count_blocks(late, PERIOD).lost), 1.0)
+
+    def test_block_count_unrecorded_and_short_runs(self):
+        t = schedule(10.0, skip=[(1000, 20)])
+        self.assertAlmostEqual(count_blocks(t, PERIOD, unrecorded=20).lost, 0.0, delta=1.0)
+        short = np.arange(10) * PERIOD
+        b = count_blocks(short, PERIOD)                       # shorter than the skip
+        self.assertEqual((b.anchor_s, b.delivered), (0.0, 10))
+        self.assertAlmostEqual(b.lost, 0.0, places=9)
+        self.assertEqual(count_blocks(np.empty(0), PERIOD).lost, 0.0)
 
     def test_percentiles_empty(self):
         p = Percentiles.of(np.empty(0))
@@ -377,22 +459,22 @@ class ProbeToolTest(unittest.TestCase):
         self.probe.cpu_burn(ev)                               # returns at once
 
     def test_report_and_verdicts(self):
-        ring = CallbackRing(64)
+        ring = CallbackRing(1 << 15)
         col = StatsCollector(ring)
-        for k in range(10):
-            ring.push(k * 0.005333, 0.0003, False)
+        for x in schedule(30.0):
+            ring.push(x, 0.0003, False)
         col.drain()
-        s = col.summary()
-        counters = {"callbacks": 10, "underflows": 0, "errors": 0, "bad_frames": 0,
+        s = col.summary(PERIOD)
+        counters = {"callbacks": s.callbacks, "underflows": 0, "errors": 0, "bad_frames": 0,
                     "clip_blocks": 0, "nonfinite_blocks": 0, "snaps": 1}
-        info = {"load": "no load", "switch_interval_ms": 5.0, "stream_latency_ms": 22.0,
-                "duration_s": 600.0, "stop_reached": True}
+        info = {"load": "no load", "switch_interval_ms": 1.0, "stream_latency_ms": 22.0,
+                "duration_s": 30.0, "stop_reached": True}
         text = self.probe.format_report("idle", s, counters, info)
-        self.assertIn("MANDATORY 0 underflows: PASS", text)
-        self.assertIn("DIAGNOSTIC duration p99 < 1 ms: PASS", text)
-        v = self.probe.verdicts("cpu", s, dict(counters, underflows=1))
-        self.assertFalse(v["mandatory_0_underflow"])
-        self.assertIsNone(v["diag_p99_lt_1ms"])
+        self.assertIn("MANDATORY lost blocks <= 10: PASS", text)
+        self.assertIn("DIAGNOSTIC intervals > 20 ms: 0", text)
+        self.assertIn("not reliable on WASAPI", text)
+        self.assertTrue(self.probe.verdicts(s)["mandatory_lost_blocks"])
+        self.assertFalse(self.probe.verdicts(s, max_lost=-5)["mandatory_lost_blocks"])
 
     def test_save_writes_npz_and_json(self):
         import json
@@ -402,15 +484,53 @@ class ProbeToolTest(unittest.TestCase):
         for k in range(5):
             ring.push(10 + k * 0.005, 0.0002, k == 2)
         col.drain()
-        s = col.summary()
+        s = col.summary(PERIOD)
         counters = {"underflows": 1}
         with tempfile.TemporaryDirectory() as d:
             base = self.probe.save(Path(d), "idle", "x", col, s, counters, {"a": 1})
-            data = np.load(f"{base}.npz")
-            self.assertEqual(data["t_enter_s"][0], 0.0)
-            self.assertEqual(int(data["underflow"].sum()), 1)
+            # np.load keeps the .npz open until closed; Windows cannot delete
+            # an open file (WinError 32), so close it before the directory goes.
+            with np.load(f"{base}.npz") as data:
+                self.assertEqual(data["t_enter_s"][0], 0.0)
+                self.assertEqual(int(data["underflow"].sum()), 1)
             doc = json.loads(Path(f"{base}.json").read_text(encoding="utf-8"))
-            self.assertFalse(doc["verdicts"]["mandatory_0_underflow"])
+            self.assertTrue(doc["verdicts"]["mandatory_lost_blocks"])
+            self.assertIn("lost_ppm", doc["summary"]["blocks"])
+
+    def test_reanalyze_saved_runs(self):
+        import tempfile
+        runs = {"idle": schedule(60.0), "gil": schedule(60.0, skip=[(3000, 40), (7000, 25)])}
+        with tempfile.TemporaryDirectory() as d:
+            for scenario, t in runs.items():
+                ring = CallbackRing(1 << 15)
+                col = StatsCollector(ring)
+                for x in t:
+                    ring.push(x, 0.0002, False)
+                col.drain()
+                info = {"load": scenario, "switch_interval_ms": 5.0, "stream_latency_ms": 22.0}
+                self.probe.save(Path(d), scenario, "20261019-200000", col, col.summary(PERIOD),
+                                {"underflows": 0}, info)
+            pattern = str(Path(d) / "engine_*.npz")          # expanded by the tool, as in PowerShell
+            self.assertEqual(len(self.probe.expand_paths([pattern])), 2)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = self.probe.reanalyze([pattern], 10.0, 1.0)
+            text = out.getvalue()
+            self.assertEqual(code, 1)                         # gil lost 65 blocks
+            self.assertIn("[gil] gil; switchinterval 5.0 ms", text)
+            self.assertRegex(text, r"LOST 6[4-6]\.\d")
+            self.assertRegex(text, r"idle .* PASS")
+            self.assertRegex(text, r"gil .* FAIL")
+            _, _, _, s = self.probe.analyze_file(Path(d) / "engine_idle_20261019-200000.npz")
+            self.assertLess(abs(s.blocks.lost), 1.0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.probe.reanalyze([str(Path(d) / "engine_idle_*.npz")], 10.0, 1.0), 0)
+                self.assertEqual(self.probe.reanalyze([str(Path(d) / "nothing_*.npz")], 10.0, 1.0), 2)
+
+    def test_reanalyze_argument(self):
+        a = self.probe.parse_args(["--reanalyze", "data/faz1/engine_*.npz"])
+        self.assertEqual(a.reanalyze, ["data/faz1/engine_*.npz"])
+        self.assertEqual(a.max_lost_blocks, 10.0)
 
 
 def _quiet():

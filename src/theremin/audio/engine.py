@@ -32,6 +32,14 @@ Start and stop without a pop:
          play out, so the whole release is heard. From -12 dBFS this takes
          40 ms * ln(10^(88/20)) ~ 0.41 s.
 
+GIL switch interval: start() sets sys.setswitchinterval(0.001) for the whole
+process and stop() restores the previous value (docs/kararlar.md, PR #4
+review). CPython asks a thread holding the GIL to release it after the switch
+interval; with the default 5 ms a busy Python thread made the callback wait
+long enough to skip ~3940 blocks in 10 minutes on Windows, with 1 ms ~0, and
+with 0.5 ms ~110 (the GIL changed hands so often that the callback itself was
+interrupted). Python code in other threads runs with more thread switches.
+
 sounddevice is imported when a stream is opened, not at module import, so
 the callback, the counters and the start/stop logic can be tested without
 PortAudio (cloud sessions have no sound card).
@@ -40,6 +48,7 @@ PortAudio (cloud sessions have no sound card).
 from __future__ import annotations
 
 import math
+import sys
 import time
 
 import numpy as np
@@ -49,6 +58,7 @@ from theremin.audio.stats import DEFAULT_CAPACITY, CallbackRing
 from theremin.mapping import Params, db_to_gain
 
 DEFAULT_LATENCY = "low"
+SWITCH_INTERVAL_S = 0.001
 STOP_FLOOR_DBFS = -100.0
 WASAPI_NAME = "Windows WASAPI"
 
@@ -89,6 +99,7 @@ class AudioEngine:
         channels: int | None = None,
         ring_capacity: int = DEFAULT_CAPACITY,
         stop_floor_dbfs: float = STOP_FLOOR_DBFS,
+        switch_interval_s: float | None = SWITCH_INTERVAL_S,
     ) -> None:
         self.renderer = renderer or Renderer(blocksize, samplerate)
         if self.renderer.block_size != blocksize or self.renderer.fs != samplerate:
@@ -99,6 +110,9 @@ class AudioEngine:
         self.latency = latency
         self.channels = channels
         self.stop_floor = db_to_gain(stop_floor_dbfs)
+        # None leaves the interpreter's switch interval alone.
+        self.switch_interval_s = switch_interval_s
+        self._saved_switch_interval: float | None = None
 
         # Shared targets: written by the control thread, read once per block.
         self.params = Params(self.renderer.log2f, 0.0, self.renderer.last_snap_id)
@@ -157,9 +171,24 @@ class AudioEngine:
         self.renderer.amp = 0.0
         self.renderer.phase = 0.0
         self._stopping = False
-        stream = self._open_stream()
-        self.stream = stream
-        stream.start()
+        if self.switch_interval_s is not None:
+            self._saved_switch_interval = sys.getswitchinterval()
+            sys.setswitchinterval(self.switch_interval_s)
+        try:
+            stream = self._open_stream()
+            self.stream = stream
+            stream.start()
+        except BaseException:
+            if self.stream is not None:
+                self.stream.close()
+                self.stream = None
+            self._restore_switch_interval()
+            raise
+
+    def _restore_switch_interval(self) -> None:
+        if self._saved_switch_interval is not None:
+            sys.setswitchinterval(self._saved_switch_interval)
+            self._saved_switch_interval = None
 
     def stop(self, timeout_s: float = 2.0) -> bool:
         """Release to below the stop floor, then stop and close the stream.
@@ -188,6 +217,7 @@ class AudioEngine:
         finally:
             stream.close()
             self.stream = None
+            self._restore_switch_interval()
         return reached
 
     @property

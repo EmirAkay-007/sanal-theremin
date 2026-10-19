@@ -6,7 +6,7 @@ Mimari: [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 3 (B'nin uygulaması 3.9)
 | Araç | Ne yapar |
 |---|---|
 | `tools/render_offline.py` | (A) Senaryo → WAV + spektrogram, τ tablosu, ölü bölge raporu. Ses kartı kullanmaz. |
-| `tools/engine_probe.py` | (B) Gerçek ses motorunu arayüzsüz çalıştırır; üç yük senaryosunda underflow, callback süresi ve callback aralığı. |
+| `tools/engine_probe.py` | (B) Gerçek ses motorunu arayüzsüz çalıştırır; üç yük senaryosunda kayıp blok, callback süresi ve callback aralığı. `--reanalyze` kayıtlı `.npz` dosyalarını ses kartı olmadan yeniden değerlendirir. |
 
 Örnek çıktılardaki `…` yerleri senin ölçümünle dolacak; örnekler yalnızca biçimi gösterir, rakam değildir.
 
@@ -77,17 +77,18 @@ python -u tools\engine_probe.py --output-device 15 --scenario idle --duration 30
 
 ```
 Python 3.12.10, sounddevice 0.5.6, PortAudio V19.7.0-devel, …
-Output: [15] Hoparlörler (Realtek(R) Audio) (Windows WASAPI), 2 ch, 48000 Hz, block 256, latency low, level -30 dBFS
+Output: [15] Hoparlörler (Realtek(R) Audio) (Windows WASAPI), 2 ch, 48000 Hz, block 256, latency low, level -30 dBFS, switchinterval 1 ms
 [idle] starting: no load, 30 s
-[idle] no load; switchinterval 5.0 ms; stream.latency … ms
-  callbacks … (expected ~5625), lost ring entries 0
+[idle] no load; switchinterval 1.0 ms; stream.latency … ms
+  callbacks … in … s, lost ring entries 0
+  blocks from … s to the end (… s): expected …, delivered …, LOST … (… ms of audio, … ppm)
   callback duration ms: p50 …  p99 …  max …
   callback interval ms: p50 …  p99 …  max …  (nominal 5.333); > 10.667 ms: …, > 20 ms: …
-  underflows …
+  underflow flags … (not reliable on WASAPI: not raised for lost blocks; reported only)
   limiter: clip blocks 0, non-finite blocks 0; callback errors 0, bad frame counts 0
   stop: release reached the floor = True
-  MANDATORY 0 underflows: …
-  DIAGNOSTIC duration p99 < 1 ms: …
+  MANDATORY lost blocks <= 10: …
+  DIAGNOSTIC intervals > 20 ms: …; interval max … ms; duration max … ms
 ```
 
 - `stream.latency` Faz 0'daki yalnız-çıkış değeriyle (22,0 ms) aynı olmalı; aynı ayar (WASAPI shared, `latency='low'`, blok 256).
@@ -107,7 +108,7 @@ Output: [15] Hoparlörler (Realtek(R) Audio) (Windows WASAPI), 2 ch, 48000 Hz, b
 python -u tools\engine_probe.py --output-device 15 --scenario all | Tee-Object -Append data\faz1\engine.txt
 ```
 
-Senaryolar sırayla çalışır, her biri 600 s (toplam ~31 dk). Her dakika bir ilerleme satırı yazılır (`60 s: callbacks …, underflows …`). İstersen tek tek de çalıştırabilirsin: `--scenario idle`, `--scenario cpu`, `--scenario gil`.
+Senaryolar sırayla çalışır, her biri 600 s (toplam ~31 dk). Her dakika bir ilerleme satırı yazılır (`60 s: callbacks …, underflow flags …`). Motor, stream açıkken GIL devir aralığını 1 ms yapar (Bölüm 3.3). İstersen tek tek de çalıştırabilirsin: `--scenario idle`, `--scenario cpu`, `--scenario gil`.
 
 ### 3.1 Senaryolar nasıl yükleniyor
 
@@ -115,12 +116,12 @@ Her senaryoda ana thread kontrol thread'i gibi davranır: saniyede 30 kez yeni b
 
 | Senaryo | Yük | Neyi sınar |
 |---|---|---|
-| `idle` | Yük yok. | Taban çizgisi; tanı ölçütü (süre p99 < 1 ms) burada. |
+| `idle` | Yük yok. | Taban çizgisi. |
 | `cpu` | `os.cpu_count()` kadar ayrı Python **süreci** (i7-13650HX'te 20), her biri sonsuz döngüde tam sayı çarpıyor. Stream'den 1 s önce başlar, stream kapanınca durur. | Tüm çekirdekler doluyken ses thread'inin zamanında çalışıp çalışmadığı (işletim sistemi zamanlayıcısı). Ayrı süreç oldukları için bu sürecin GIL'ine dokunmazlar. |
-| `gil` | Aynı süreçte bir **thread**, saf Python döngüsü (`x += i * i`). | Callback'in GIL'i bekleme süresi. Callback başlamak için GIL'i almak zorunda; CPython GIL'i başka thread'e `sys.getswitchinterval()` (varsayılan 5 ms ≈ bir blok) dolunca devreder. Bu bekleme callback **başlamadan önce** olur, callback süresinde görünmez; **callback aralığında** görünür. |
+| `gil` | Aynı süreçte bir **thread**, saf Python döngüsü (`x += i * i`). | Callback'in GIL'i bekleme süresi. Callback başlamak için GIL'i almak zorunda; CPython GIL'i tutan thread'den `sys.getswitchinterval()` dolunca bırakmasını ister (CPython'un varsayılanı 5 ms ≈ bir blok; motor 1 ms yapar). Bu bekleme callback **başlamadan önce** olur, callback süresinde görünmez; **callback aralığında** görünür. |
 
 - `cpu` senaryosunda Görev Yöneticisi → Performans → CPU'da kullanımın ~%100 olduğunu bir kez kontrol et. Değilse (güç modu, termal sınır) not et; `--cpu-workers 40` ile süre sayısını artırabilirsin.
-- Senaryo sırasında tıklama, kesilme duyarsan saatini not et; underflow zamanlarıyla (`at t = … s`) karşılaştırırız.
+- Senaryo sırasında tıklama, kesilme duyarsan saatini not et; uzun aralıkların zamanlarıyla (`.npz`'deki `t_enter_s`) karşılaştırırız.
 
 ### 3.2 Raporu okuma
 
@@ -128,36 +129,56 @@ Her senaryonun sonunda Bölüm 2'deki blok, en sonda bir özet tablosu:
 
 ```
 Summary
-  scenario underflow  dur p99  dur max  int p99  int max  mandatory
-  idle             …        …        …        …        …  …
-  cpu              …        …        …        …        …  …
-  gil              …        …        …        …        …  …
+  scenario switch callbacks lost blk >20 ms int max dur max uf flag  mandatory
+  idle          1         …        …      …       …       …       …  …
+  cpu           1         …        …      …       …       …       …  …
+  gil           1         …        …      …       …       …       …  …
 ```
 
-- **Zorunlu ölçüt:** üç senaryoda da `underflows 0` → `MANDATORY 0 underflows: PASS`. Biri bile FAIL ise araç çıkış kodu 1 ile biter.
-- **Tanı:** yalnız `idle` için `callback duration p99 < 1 ms`. Karşılaştırma için: bulut makinesinde (başka donanım, ses kartı yok) callback doğrudan 20 000 kez çağrılınca süre p50 ~21 µs, p99 ~81 µs çıktı; bu senin bilgisayarının sonucu yerine geçmez.
-- **Callback aralığı:** nominal 256 / 48000 = 5,333 ms. p50 bunun çevresinde olmalı. WASAPI shared modunda PortAudio'nun tamponu ~22 ms (`stream.latency`); kabaca, bir callback'in birkaç blok gecikmesi tampon boşalmadan telafi edilebilir. Bu yüzden `max` tek başına underflow demek değil; underflow'u PortAudio'nun bayrağı söyler. `> 10.667 ms` (iki blok) ve `> 20 ms` sayıları gecikmenin ne sıklıkla olduğunu gösterir.
+Kabul ölçütü PR #4 incelemesinde değişti ([kararlar.md](kararlar.md)):
+
+- **Zorunlu: kayıp blok ≈ 0** (`MANDATORY lost blocks <= 10`). Kayıp blok, geçen süreye göre çalınması gereken blok sayısından gerçekleşen callback sayısının farkı:
+  - beklenen = (son callback'in zamanı − çapa callback'in zamanı) / 5,333 ms + 1, gerçekleşen = çapadan sonraki callback sayısı;
+  - çapa, ilk callback'ten 1 s sonraki ilk callback (`--skip-start-s`). Neden: stream açılırken PortAudio cihaz tamponunu doldurmak için callback'i birkaç kez art arda çağırabilir; bu bloklar geçen süreyle açıklanmaz ve sayılsalar kaybı eksi gösterirdi;
+  - bir callback gecikip sonra art arda gelenlerle telafi edilirse kayıp yoktur (sayı değişmez); telafi edilmeyen her blok seste bir boşluktur;
+  - eşik 10 blok (53 ms ses, `--max-lost-blocks`). Neden sıfır değil: zaman `perf_counter`'la, blok hızı ses kartının saatiyle işliyor. İki saat arasındaki sabit fark (ppm) her senaryoda, idle dahil, aynı yönde küçük bir sayı olarak görünür; ör. 50 ppm, 10 dakikada ~6 blok. Raporun `ppm` alanı bunu gösterir. idle/cpu sonucu bu payı doğrulayacak.
+- **Tanı:** 20 ms'den uzun aralık sayısı, aralık max, süre max.
+- **Underflow bayrağı** raporda kalıyor ama **WASAPI'de güvenilmez**: GIL yükünde bloklar kaybolurken PortAudio'nun WASAPI sürücüsü `output_underflow`'u kaldırmadı (Windows ölçümü, 2026-10-19). Ölçütte kullanılmıyor.
+- **Callback aralığı:** nominal 256 / 48000 = 5,333 ms. WASAPI shared modunda PortAudio'nun tamponu ~22 ms (`stream.latency`); birkaç blokluk gecikme tampon boşalmadan telafi edilebilir, bu yüzden `max` tek başına kayıp demek değil. `> 10.667 ms` (iki blok) ve `> 20 ms` sayıları gecikmenin ne sıklıkla olduğunu gösterir.
+- Karşılaştırma için: bulut makinesinde (başka donanım, ses kartı yok) callback doğrudan 20 000 kez çağrılınca süre p50 ~21 µs, p99 ~81 µs çıktı; bu senin bilgisayarının sonucu yerine geçmez.
 - `lost ring entries` 0 olmalı (istatistik thread'i halkanın gerisinde kalmadı demek).
 
-### 3.3 GIL senaryosunda underflow çıkarsa: `sys.setswitchinterval`
+### 3.3 GIL devir aralığı: `sys.setswitchinterval`
 
-`gil` senaryosunda underflow varsa GIL devir aralığını kısaltıp aynı senaryoyu tekrarla:
+`AudioEngine.start()` süreç genelinde `sys.setswitchinterval(0.001)` yapar, `stop()` önceki değeri geri yükler (karar, PR #4 incelemesi). Neden: switch interval, GIL'i tutan thread'in GIL'i bırakması istenmeden önce en fazla ne kadar çalışacağını belirler. Windows ölçümünde `gil` senaryosunda kayıp blok: 5 ms → ~3940, 1 ms → ~0, 0,5 ms → ~110. 0,5 ms'de GIL o kadar sık el değiştiriyor ki callback'in kendisi de bölünüyor (süre max 42,8 ms).
+
+Başka bir değeri karşılaştırmak için `--switch-interval-ms` motorun değerini o çalıştırma için değiştirir, ör. eski varsayılanla:
 
 ```powershell
-python -u tools\engine_probe.py --output-device 15 --scenario gil --switch-interval-ms 1 | Tee-Object -Append data\faz1\engine.txt
-python -u tools\engine_probe.py --output-device 15 --scenario gil --switch-interval-ms 0.5 | Tee-Object -Append data\faz1\engine.txt
+python -u tools\engine_probe.py --output-device 15 --scenario gil --switch-interval-ms 5 | Tee-Object -Append data\faz1\engine.txt
 ```
 
-- Neden: switch interval, GIL'i tutan thread'in GIL'i bırakması istenmeden önce en fazla ne kadar çalışacağını belirler. 5 ms'de callback bir blok kadar bekleyebilir; 1 ms'de beklemenin üst sınırı ~1 ms'ye iner.
-- Bedeli: daha sık thread geçişi, Python kodunun genel hızında küçük bir kayıp. Ölçerek karar vereceğiz: underflow sayısı, aralık p99/max her değerde yan yana raporlanır (`switchinterval … ms` satırı).
-- Underflow yoksa bu adım gerekmez; yine de aralık max'ı yüksekse (ör. > 20 ms) aynı karşılaştırmayı yapmak faydalı olur.
+Raporun ilk satırındaki `switchinterval … ms` o çalıştırmada geçerli olan değerdir.
 
 ### 3.4 Ham veri
 
 Her senaryo `data\faz1\engine_<senaryo>_<tarih-saat>.npz` ve `.json` yazar:
 
-- `.npz`: `t_enter_s` (ilk callback'e göre giriş zamanı, s), `duration_s` (callback süresi, s), `underflow` (0/1). Kendi analizin için: `np.load(...)`, aralıklar `np.diff(t_enter_s)`.
-- `.json`: ayarlar (cihaz, `stream.latency`, switch interval, yük), sayaçlar, yüzdelikler ve PASS/FAIL.
+- `.npz`: `t_enter_s` (ilk callback'e göre giriş zamanı, s), `duration_s` (callback süresi, s), `underflow` (0/1). Kendi analizin için: `with np.load(...) as data:`, aralıklar `np.diff(data["t_enter_s"])`.
+- `.json`: ayarlar (cihaz, `stream.latency`, switch interval, yük), sayaçlar, yüzdelikler, kayıp blok ve PASS/FAIL.
+
+### 3.5 Yeniden analiz: `--reanalyze`
+
+Kayıtlı ölçümleri ses kartı olmadan, güncel ölçütle yeniden değerlendirir; ölçümü tekrarlamak gerekmez:
+
+```powershell
+python tools\engine_probe.py --reanalyze data\faz1\engine_*.npz | Tee-Object -Append data\faz1\reanalyze.txt
+```
+
+- Joker karakteri araç kendisi açar (PowerShell Python'a `*`'ı olduğu gibi geçirir). Tek dosya ya da birkaç dosya da verilebilir.
+- Her `.npz`'nin yanındaki `.json`'dan senaryo, switch interval, `stream.latency` ve sayaçlar okunur; `.json` yoksa senaryo dosya adından alınır.
+- Sıra: idle, cpu, gil; aynı senaryoda büyük switch interval önce. Sonda aynı özet tablosu.
+- `--max-lost-blocks` ve `--skip-start-s` burada da geçerli.
 
 ---
 

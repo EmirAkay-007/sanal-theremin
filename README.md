@@ -21,7 +21,7 @@ Phase 1 so far: the pure DSP core and mapping (`src/theremin/`), a camera
 simulation, and an offline renderer that writes a WAV and a spectrogram
 without a sound card (`python tools/render_offline.py scenario`), and the
 real-time audio engine (`theremin.audio.engine`, a sounddevice stream around
-the DSP core) with a headless probe for underflows and callback timing
+the DSP core) with a headless probe for lost blocks and callback timing
 (`tools/engine_probe.py`, run guide in [`docs/faz1.md`](docs/faz1.md)). The
 mouse interface comes next.
 

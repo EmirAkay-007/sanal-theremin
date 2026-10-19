@@ -14,10 +14,15 @@ Per callback the ring holds:
   duration   time spent inside the callback, seconds
   underflow  1 if PortAudio flagged output_underflow for this callback
 
-The interval between callbacks (t_enter differences) is the measure the B
-acceptance criterion asks for: waiting for the GIL happens before the
-callback body starts and does not show up in the duration
-(docs/kararlar.md, addition 3 of 2026-10-19).
+The interval between callbacks (t_enter differences) shows waiting for the
+GIL, which happens before the callback body starts and does not show up in
+the duration (docs/kararlar.md, addition 3 of 2026-10-19).
+
+Lost blocks (docs/kararlar.md, PR #4 review): PortAudio's WASAPI host API did
+not raise output_underflow when the GIL load made the stream skip blocks
+(Windows, 2026-10-19), so the B acceptance criterion counts them from the
+entry times instead: blocks expected from the elapsed time minus callbacks
+that happened (count_blocks).
 """
 
 from __future__ import annotations
@@ -70,6 +75,59 @@ class CallbackRing:
         return t[clobbered:], d[clobbered:], u[clobbered:], end, lost
 
 
+# Start-up is left out of the block count: when the stream starts, PortAudio
+# may call the callback several times in a row to fill the device buffer.
+DEFAULT_SKIP_START_S = 1.0
+
+
+@dataclass
+class BlockCount:
+    """Callbacks expected from the elapsed time vs callbacks that happened.
+
+    Counted from an anchor callback skip_start_s after the first one to the
+    last one: expected = (t_last - t_anchor) / period + 1. lost > 0 means the
+    stream played fewer blocks than the time allowed, i.e. blocks were
+    skipped. A constant offset in every scenario, including idle, would be
+    the sound card clock running at a different rate than perf_counter
+    (lost_ppm shows its size), not a loss.
+    """
+
+    anchor_s: float
+    span_s: float
+    expected: float
+    delivered: int
+    lost: float
+    period_s: float
+
+    @property
+    def lost_s(self) -> float:
+        return self.lost * self.period_s
+
+    @property
+    def lost_ppm(self) -> float:
+        return 1e6 * self.lost / self.expected if self.expected > 0 else float("nan")
+
+
+def count_blocks(t_enter: np.ndarray, period_s: float, skip_start_s: float = DEFAULT_SKIP_START_S,
+                 unrecorded: int = 0) -> BlockCount:
+    """Block accounting over callback entry times (seconds, any origin).
+
+    unrecorded: callbacks that ran but whose ring entries were lost; they
+    count as delivered.
+    """
+    n = int(t_enter.size)
+    if n < 2:
+        return BlockCount(0.0, 0.0, float(n), n, 0.0, period_s)
+    a = int(np.searchsorted(t_enter, t_enter[0] + skip_start_s))
+    if a >= n - 1:                       # run shorter than the skip: count from the start
+        a = 0
+    span = float(t_enter[-1] - t_enter[a])
+    expected = span / period_s + 1.0
+    delivered = n - a + unrecorded
+    return BlockCount(float(t_enter[a] - t_enter[0]), span, expected, delivered,
+                      expected - delivered, period_s)
+
+
 @dataclass
 class Percentiles:
     p50: float
@@ -96,6 +154,25 @@ class Summary:
     intervals_over_ms: dict[float, int]
     underflows: int
     underflow_times_s: list[float]
+    blocks: BlockCount
+
+
+def summarize(t: np.ndarray, d: np.ndarray, u: np.ndarray, i: np.ndarray, period_s: float,
+              lost_entries: int = 0, skip_start_s: float = DEFAULT_SKIP_START_S,
+              over_ms: tuple[float, ...] = (10.667, 20.0)) -> Summary:
+    """Statistics of one run; t relative to the first callback, all in seconds."""
+    i_ms = i * 1e3
+    return Summary(
+        callbacks=int(t.size),
+        lost=lost_entries,
+        elapsed_s=float(t[-1] - t[0]) if t.size else 0.0,
+        duration_ms=Percentiles.of(d * 1e3),
+        interval_ms=Percentiles.of(i_ms),
+        intervals_over_ms={th: int(np.count_nonzero(i_ms > th)) for th in over_ms},
+        underflows=int(np.count_nonzero(u)),
+        underflow_times_s=[float(x) for x in t[u.astype(bool)]],
+        blocks=count_blocks(t, period_s, skip_start_s, lost_entries),
+    )
 
 
 class StatsCollector:
@@ -165,16 +242,6 @@ class StatsCollector:
             t = t - t0
         return t, d, u, i
 
-    def summary(self, over_ms: tuple[float, ...] = (10.667, 20.0)) -> Summary:
+    def summary(self, period_s: float, skip_start_s: float = DEFAULT_SKIP_START_S) -> Summary:
         t, d, u, i = self.arrays()
-        i_ms = i * 1e3
-        return Summary(
-            callbacks=int(t.size),
-            lost=self.lost,
-            elapsed_s=float(t[-1]) if t.size else 0.0,
-            duration_ms=Percentiles.of(d * 1e3),
-            interval_ms=Percentiles.of(i_ms),
-            intervals_over_ms={th: int(np.count_nonzero(i_ms > th)) for th in over_ms},
-            underflows=int(np.count_nonzero(u)),
-            underflow_times_s=[float(x) for x in t[u.astype(bool)]],
-        )
+        return summarize(t, d, u, i, period_s, self.lost, skip_start_s)
