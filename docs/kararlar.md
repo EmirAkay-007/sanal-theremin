@@ -172,7 +172,7 @@ Kaynak: Emir'in Faz 1-C plan onayı ve düzeltmeleri (2026-10-19). Uygulama: [pl
 | - | Sürükleme / boyutlandırmada ses | **UI eskimesi = el kaybı.** UI döngüsü 100 ms tik atmazsa (Windows pencere sürüklerken modal döngüye girer) fare "el yok" sayılır: HandGate 100 ms tutar, sonra release. Otomatik çalma UI'ya bağlı değil, sürer. Gerekçe: Faz 2'de kamera dururken istenen davranış da bu (takılı kalan nota yok). |
 | - | Kontrol hızı | Simülasyon kapalıyken **100 Hz**; açıkken simüle kamera kare zamanlarında (~30 Hz). |
 | - | τ karşılaştırma yöntemi | Basit A/B ("fark duydun mu?") **ve** kör ABX. **ABX yalnız son karar çifti için** (ör. seçilen τ ile bir alttaki), her çift için değil. Ölçüt: 10 denemede **≥ 9 doğru** = ayırt ediliyor (şansla olasılığı 11/1024 ≈ %1,1). |
-| - | Replay | Oturumun kontrol kaydından çevrimdışı WAV (`render_offline.py replay`); commit sırasının en sonunda. |
+| - | Replay | Oturumun blok kaydından çevrimdışı WAV (`render_offline.py replay`); commit sırasının en sonunda. Blok kaydı: ses tarafı her bloğun hedefini ve τ'larını yazar (plan 3.10; zaman damgasıyla eşleme yarışa açıktı). |
 | - | Rapor kodu | `engine_probe.py`'nin rapor/kayıt fonksiyonları `src/theremin/audio/report.py`'ye taşındı; iki araç aynı özeti ve aynı `.npz/.json` biçimini yazar. |
 | - | Olay toplamı sapması eşiği (plan Bölüm 6) | \|LOST − olay toplamı\| **> 2 blok** ise 0,3–0,9 blok arası yükselmeler ayrıca listelenir (uç nokta gürültüsü ±2). |
 | - | Pencere boyutu | Sabit boyut (yeniden boyutlandırma yok); varsayılan **ekranın çalışma alanına (work area) sığacak şekilde**, en fazla 1280×640; `--width/--height` kalır. Gerekçe: ekran ölçekleme %150'de mantıksal ekran 1280×720; 1280×640 + başlık çubuğu + görev çubuğu sığmayabilir. |

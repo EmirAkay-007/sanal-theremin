@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from theremin.audio.dsp import Renderer
+from theremin.audio.record import RecordingRenderer
 from theremin.audio.stats import StatsCollector
 from theremin.control import ControlLoop, MouseSource, Settings, Status
 from theremin.mapping import HandGate, PitchMap, VolumeMap
@@ -218,8 +218,9 @@ class SessionTest(unittest.TestCase):
         pointer = (100 + 400, 50 + 100)                           # u_p 0.5, u_v 0.75
         mouse = MouseSource(cursor=lambda: pointer, right_button=lambda: False)
         gate = HandGate()
-        # As in main(): the renderer starts at the bottom of the range (replay needs it).
-        engine = FakeEngine(renderer=Renderer(initial_log2f=PitchMap().log2f(0.0)), period_s=256 / 48000)
+        # As in main(): a recording renderer starting at the bottom of the range.
+        engine = FakeEngine(renderer=RecordingRenderer(initial_log2f=PitchMap().log2f(0.0)),
+                            period_s=256 / 48000)
         collector = StatsCollector(engine.ring)
         control = ControlLoop(engine, gate, mouse, Settings())
         app = mt.App(Settings(), np.random.default_rng(0))
@@ -234,9 +235,8 @@ class SessionTest(unittest.TestCase):
                              cursor=lambda: pointer)
         finally:
             control.stop()
-            p = engine.params
-            sess.stop_params = (time.perf_counter(), p.log2f, 0.0, p.snap_id)
             engine.stop()
+            control.drain_record()
             collector.stop()
         self.assertGreater(window.shown, 50)
         self.assertEqual(len(app.markers), 2)
@@ -254,8 +254,10 @@ class SessionTest(unittest.TestCase):
 
         origin = collector.origin
         arrays, doc = mt.session_files(sess, app, control, origin)
-        self.assertEqual(arrays["control_amp"][-1], 0.0)          # stop entry
         self.assertGreater(arrays["control_amp"].max(), 0.0)
+        self.assertEqual(len(arrays["block_t_s"]), engine.callbacks)  # one record per rendered block
+        self.assertEqual(arrays["block_amp"][-1], 0.0)            # engine.stop's release target
+        self.assertEqual(doc["mouse"]["block_record_lost"], 0)
         self.assertEqual(arrays["taus_s"].shape[1], 3)
         with tempfile.TemporaryDirectory() as d:
             base = probe.save(Path(d), "mouse", "20261019-230000", collector, summary,
@@ -272,17 +274,14 @@ class SessionTest(unittest.TestCase):
             self.assertIn("[mouse] mouse UI (interactive)", out.getvalue())
             self.assertRegex(out.getvalue(), r"mouse +1 ")
 
-            # Replay: the same Params and taus at the same callback times give
-            # what the callbacks rendered. A callback that ran between a log
-            # entry and its assignment (microseconds) may differ for a block.
+            # Replay from the block record gives exactly what the callbacks
+            # rendered (float32 output vs float64 replay: atol 1e-6).
             ro = load_tool("render_offline")
             res = ro.replay_session(Path(f"{base}.npz"))
             played = engine.fake.signal()
-            n = min(len(played), len(res["x"])) // 256
-            self.assertGreater(n, 300)
-            same = [np.allclose(res["x"][k * 256:(k + 1) * 256], played[k * 256:(k + 1) * 256], atol=1e-6)
-                    for k in range(n)]
-            self.assertGreaterEqual(sum(same) / n, 0.98, f"{sum(same)}/{n}")
+            self.assertGreater(len(played), 300 * 256)
+            self.assertEqual(len(res["x"]), len(played))
+            np.testing.assert_allclose(res["x"], played, rtol=0, atol=1e-6)
             self.assertEqual(res["renderer"].snaps, engine.counters()["snaps"])
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):

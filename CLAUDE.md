@@ -50,7 +50,8 @@ src/theremin/
                         (full ear-test scenario, 7 s tau probe)
   control.py            control thread: mouse / autoplay -> CameraSim -> HandGate ->
                         engine (100 Hz or simulated frame times), UI stall = hand
-                        lost, A/B and ABX programs, Params/tau log
+                        lost, A/B and ABX programs, Params/tau log, drains the
+                        renderer's block record
   desktop.py            the only OS-specific code of the mouse UI: GetCursorPos,
                         right button, work area, timeBeginPeriod (no-ops elsewhere)
   notes.py              ASCII note names, cents offset, semitone lines
@@ -66,6 +67,9 @@ src/theremin/
                         loss events)
   audio/report.py       closing report and .npz/.json files shared by engine_probe
                         and mouse_theremin; small rises, event context
+  audio/record.py       RecordingRenderer: Renderer that records each block's Params
+                        and taus (allocation-free ring) for an exact replay; taus
+                        switch at a block start
 tools/                  one file each, argparse. Phase 0 measurement tools do not
                         import src/theremin; Phase 1+ tools do.
                         Run guides: docs/faz0.md (Phase 0), docs/faz1.md (Phase 1)
@@ -153,9 +157,10 @@ python -u tools\mouse_theremin.py --output-device 15 --duration 600 --sim --auto
   `mp.solutions` API does not exist in current releases.
 - Platform-independent code: `pathlib` for paths, OS-specific code in one place.
 - Audio callback: no locks, I/O, `print`, per-sample Python loops or
-  allocations. See `docs/plan-faz0-faz1.md`, section 3.5. `Renderer.render()`
-  and `AudioEngine.callback()` follow this (buffers preallocated, `out=`
-  everywhere; tracemalloc tests guard both); keep it that way.
+  allocations. See `docs/plan-faz0-faz1.md`, section 3.5. `Renderer.render()`,
+  `RecordingRenderer.render()` and `AudioEngine.callback()` follow this
+  (buffers preallocated, `out=` everywhere; tracemalloc tests guard them);
+  keep it that way.
 - Mouse UI: window text English and ASCII only (cv2.putText); keys only
   letters, digits and arrows (Turkish Q keyboard: no AltGr keys, no `i`).
   OpenCV calls stay on the UI thread; the control thread talks to it only

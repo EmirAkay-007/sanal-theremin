@@ -11,10 +11,10 @@ Modes:
   dead-zone  Hand resting at the bottom for 60 s with camera noise: how
              often the volume target toggles for several dead-zone sizes.
   replay     Re-render a mouse_theremin session (Phase 1 C) from its
-             engine_mouse_*.npz: at every callback time, the Params and taus
-             the control thread had published by then, through the same
-             Renderer. Writes the WAV of what the callbacks rendered (lost
-             blocks are not in it) and, for up to 120 s, a spectrogram PNG
+             engine_mouse_*.npz: the Params and taus every block was
+             rendered with (the block record), through the same Renderer.
+             Writes the WAV of what the callbacks rendered (lost blocks are
+             not in it) and, for up to 120 s, a spectrogram PNG
              with the markers; prints the largest sample step and checks the
              snap and limiter counts against the session's.
 
@@ -237,42 +237,36 @@ PNG_MAX_S = 120.0
 
 
 def replay_session(path: Path) -> dict:
-    """Re-render a session; returns the signal, block times and counters.
+    """Re-render a session from its block record; returns the signal, block times and counters.
 
-    Each callback k at t_enter[k] uses the last logged Params with time <=
-    t_enter[k] (before the first one: the engine's initial targets, amp 0)
-    and the taus logged by then. The control thread logs a Params just
-    before assigning it, so a callback that started in between used the
-    previous targets for one block, and so does the replay.
+    The mouse theremin's RecordingRenderer stored, per block, the Params and
+    the time constants it rendered with (theremin.audio.record); rendering
+    the same sequence from the same initial state gives the same samples.
     """
     with np.load(path) as data:
-        t_cb = np.asarray(data["t_enter_s"], dtype=np.float64)
-        ct = np.asarray(data["control_t_s"], dtype=np.float64)
-        lf = np.asarray(data["control_log2f"], dtype=np.float64)
-        amp = np.asarray(data["control_amp"], dtype=np.float64)
-        snap = np.asarray(data["control_snap_id"], dtype=np.int64)
-        tt = np.asarray(data["taus_t_s"], dtype=np.float64)
-        taus = np.asarray(data["taus_s"], dtype=np.float64).reshape(-1, 3)
+        if "block_t_s" not in data:
+            raise ValueError(f"{path.name} has no block record (block_t_s); only mouse_theremin sessions do")
+        t_cb = np.asarray(data["block_t_s"], dtype=np.float64)
+        lf = np.asarray(data["block_log2f"], dtype=np.float64)
+        amp = np.asarray(data["block_amp"], dtype=np.float64)
+        snap = np.asarray(data["block_snap_id"], dtype=np.int64)
+        taus = np.asarray(data["block_taus_s"], dtype=np.float64).reshape(-1, 3)
         markers = np.asarray(data["marker_t_s"], dtype=np.float64) if "marker_t_s" in data else np.empty(0)
     meta_path = path.with_suffix(".json")
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
     initial_log2f = meta.get("info", {}).get("renderer_initial_log2f", PitchMap().log2f(0.0))
-    first_taus = taus[0] if len(taus) else (0.015, 0.010, 0.040)
-    r = Renderer(glide_tau_s=first_taus[0], attack_tau_s=first_taus[1], release_tau_s=first_taus[2],
+    current = tuple(taus[0]) if len(taus) else (0.015, 0.010, 0.040)
+    r = Renderer(glide_tau_s=current[0], attack_tau_s=current[1], release_tau_s=current[2],
                  initial_log2f=initial_log2f)
-    pi = np.searchsorted(ct, t_cb, side="right") - 1          # Params index per callback, -1 = initial
-    ti = np.searchsorted(tt, t_cb, side="right") - 1
     x = np.empty(t_cb.size * BLOCK_SIZE)
-    current_tau = 0 if len(taus) else -1
-    initial = Params(initial_log2f, 0.0, 0)
     for k in range(t_cb.size):
-        if ti[k] > current_tau:
-            current_tau = ti[k]
-            r.set_taus(*taus[current_tau])
-        p = initial if pi[k] < 0 else Params(float(lf[pi[k]]), float(amp[pi[k]]), int(snap[pi[k]]))
-        x[k * BLOCK_SIZE:(k + 1) * BLOCK_SIZE] = r.render(p)
+        if tuple(taus[k]) != current:
+            current = tuple(taus[k])
+            r.set_taus(*current)
+        x[k * BLOCK_SIZE:(k + 1) * BLOCK_SIZE] = r.render(Params(float(lf[k]), float(amp[k]), int(snap[k])))
     return {"x": x, "t_cb": t_cb, "markers": markers, "renderer": r,
-            "session_counters": meta.get("counters", {})}
+            "session_counters": meta.get("counters", {}),
+            "record_lost": meta.get("mouse", {}).get("block_record_lost", 0)}
 
 
 def cmd_replay(args: argparse.Namespace) -> int:
@@ -280,16 +274,23 @@ def cmd_replay(args: argparse.Namespace) -> int:
     if not path.exists():
         print(f"No such file: {path}")
         return 2
-    res = replay_session(path)
+    try:
+        res = replay_session(path)
+    except ValueError as e:
+        print(e)
+        return 2
     x, t_cb, r = res["x"], res["t_cb"], res["renderer"]
     if t_cb.size == 0:
-        print("No callbacks in the session.")
+        print("No blocks in the session.")
         return 2
-    # Session time -> callback index -> position in the WAV (blocks back to back).
+    if res["record_lost"]:
+        print(f"WARNING: {res['record_lost']} block record entries were lost in the session; "
+              "the replay is not exact from the first gap on.")
+    # Session time -> block index -> position in the WAV (blocks back to back).
     k0 = int(np.searchsorted(t_cb, args.start)) if args.start is not None else 0
     k1 = int(np.searchsorted(t_cb, args.end)) if args.end is not None else t_cb.size
     if k1 <= k0:
-        print("--start / --end select no callbacks")
+        print("--start / --end select no blocks")
         return 2
     xs = x[k0 * BLOCK_SIZE:k1 * BLOCK_SIZE]
     out_dir = Path(args.out_dir)
@@ -303,7 +304,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     sine_limit = 2 * math.pi * PitchMap().f_max / SAMPLE_RATE * 10 ** (-12 / 20)
     peak = float(np.max(np.abs(xs)))
     sc = res["session_counters"]
-    print(f"Session {path.name}: {t_cb.size} callbacks, {t_cb[-1]:.1f} s; replayed callbacks {k0}-{k1 - 1} "
+    print(f"Session {path.name}: {t_cb.size} blocks, {t_cb[-1]:.1f} s; replayed blocks {k0}-{k1 - 1} "
           f"(session t = {t_cb[k0]:.2f}-{t_cb[k1 - 1]:.2f} s) -> {seconds:.1f} s of audio")
     print(f"Output peak {20 * math.log10(peak) if peak > 0 else -math.inf:.2f} dBFS; largest sample step "
           f"{step:.4f} (a full-level sine at {PitchMap().f_max:.0f} Hz steps up to {sine_limit:.4f})")

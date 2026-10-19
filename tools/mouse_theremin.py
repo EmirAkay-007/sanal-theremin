@@ -26,8 +26,8 @@ criterion <= 3), loss events with the nearest marker and UI stall, intervals
 > 20 ms, interval and duration max; the same .npz/.json pair as
 engine_probe.py (data/faz1/engine_mouse_<timestamp>), so
 "engine_probe.py --reanalyze data/faz1/engine_*.npz" reads it too. The
-session also stores every published Params and tau change, for
-"render_offline.py replay".
+session also stores the targets and time constants every block was
+rendered with (RecordingRenderer), for "render_offline.py replay".
 
 Window text is English and ASCII only (cv2.putText draws nothing else).
 Keys are letters, digits and arrows only (Turkish Q keyboard: no AltGr keys,
@@ -53,8 +53,8 @@ import numpy as np
 from theremin import desktop, notes
 from theremin.audio import analysis
 from theremin.audio import engine as engine_mod
-from theremin.audio.dsp import Renderer
 from theremin.audio.engine import AudioEngine
+from theremin.audio.record import RecordingRenderer
 from theremin.audio.report import (
     DEFAULT_MAX_LOST,
     LONG_INTERVAL_MS,
@@ -560,7 +560,6 @@ class Session:
     pointer_offsets: list[tuple[int, int]] = field(default_factory=list)   # computed - OpenCV event, px
     t_start: float = 0.0
     t_end: float = 0.0
-    stop_params: tuple[float, float, float, int] | None = None
 
 
 def pointer_offset(offsets: list[tuple[int, int]], last: int = 50) -> tuple[float, float] | None:
@@ -662,8 +661,7 @@ def session_files(sess: Session, app: App, control: ControlLoop, origin: float) 
     rel = lambda x: np.asarray(x, dtype=np.float64) - origin          # noqa: E731
     log = control.log
     params = np.asarray(log.params, dtype=np.float64).reshape(-1, 4)
-    if sess.stop_params is not None:
-        params = np.vstack([params, np.asarray(sess.stop_params, dtype=np.float64)])
+    blocks = log.block_rows()
     taus = np.asarray(log.taus, dtype=np.float64).reshape(-1, 4)
     stalls = np.asarray(sess.stalls, dtype=np.float64).reshape(-1, 2)
     arrays = {
@@ -676,6 +674,11 @@ def session_files(sess: Session, app: App, control: ControlLoop, origin: float) 
         "control_snap_id": params[:, 3].astype(np.int64),
         "taus_t_s": taus[:, 0] - origin,
         "taus_s": taus[:, 1:],
+        "block_t_s": blocks[:, 0] - origin,
+        "block_log2f": blocks[:, 1],
+        "block_amp": blocks[:, 2],
+        "block_snap_id": blocks[:, 3].astype(np.int64),
+        "block_taus_s": blocks[:, 4:7],
     }
     doc = {
         "mouse": {
@@ -685,6 +688,8 @@ def session_files(sess: Session, app: App, control: ControlLoop, origin: float) 
             "abx": app.abx_results,
             "final_settings": asdict(app.settings),
             "pointer_offset_px": pointer_offset(sess.pointer_offsets, last=len(sess.pointer_offsets)),
+            "blocks_recorded": int(len(blocks)),
+            "block_record_lost": log.blocks_lost,
         }
     }
     return arrays, doc
@@ -758,7 +763,7 @@ def main(argv=None) -> int:
 
     pitch_map, volume_map = PitchMap(), VolumeMap()
     gate = HandGate(pitch_map, volume_map)
-    renderer = Renderer(initial_log2f=pitch_map.log2f(0.0))
+    renderer = RecordingRenderer(initial_log2f=pitch_map.log2f(0.0))
     engine = AudioEngine(device=args.output_device, renderer=renderer, latency=args.latency)
     collector = StatsCollector(engine.ring)
     mode = {"off": "mouse", "full": "full", "ab": "ab"}[args.autoplay]
@@ -794,9 +799,8 @@ def main(argv=None) -> int:
             control.stop()
             now = time.perf_counter()
             sess = sess or Session(t_start=collector.origin or now, t_end=now)
-            p = engine.params
-            sess.stop_params = (now, p.log2f, 0.0, p.snap_id)
             stop_reached = engine.stop()
+            control.drain_record()          # the release blocks
             collector.stop()
             if window is not None:
                 window.close()

@@ -31,8 +31,10 @@ gone for GAP_S. An A/B or ABX pass sets the glide tau for its duration (the
 change happens in the silent gap).
 
 Recording: every published Params and every tau change is logged with its
-perf_counter time, so the session can be re-rendered offline exactly as the
-callback saw it (tools/render_offline.py replay).
+perf_counter time (what the control side did, and when). What each block was
+rendered with comes from the renderer itself when it is a RecordingRenderer
+(theremin.audio.record): the control thread drains that record every tick,
+and tools/render_offline.py replay re-renders the session from it exactly.
 """
 
 from __future__ import annotations
@@ -42,6 +44,8 @@ import threading
 import time
 from dataclasses import dataclass, field, replace
 from typing import Callable
+
+import numpy as np
 
 from theremin import desktop, sim
 from theremin.mapping import HandGate, Params
@@ -197,6 +201,12 @@ class ControlLog:
     params: list[tuple[float, float, float, int]] = field(default_factory=list)   # t, log2f, amp, snap_id
     taus: list[tuple[float, float, float, float]] = field(default_factory=list)   # t, glide, attack, release (s)
     notes: list[tuple[float, str]] = field(default_factory=list)                  # t, what changed
+    blocks: list[np.ndarray] = field(default_factory=list)      # chunks of the renderer's block record
+    blocks_lost: int = 0                                         # record entries overwritten before read
+
+    def block_rows(self) -> np.ndarray:
+        """The drained block record as one (n, 7) array (theremin.audio.record.COLUMNS)."""
+        return np.concatenate(self.blocks) if self.blocks else np.empty((0, 7))
 
 
 class ControlLoop:
@@ -217,6 +227,8 @@ class ControlLoop:
         self.clock = clock
         self.status = Status()               # read by the UI thread
         self.log = ControlLog()
+        self._record = getattr(engine.renderer, "record", None)   # RecordingRenderer, else None
+        self._record_next = 0
 
         self._applied: Settings | None = None
         self._taus: tuple[float, float, float] | None = None
@@ -253,6 +265,7 @@ class ControlLoop:
     def _run(self) -> None:
         while not self._stop.is_set():
             wake = self.step(self.clock())
+            self.drain_record()
             # time.sleep is high-resolution on Windows since Python 3.11; short
             # slices keep stop() responsive.
             while not self._stop.is_set():
@@ -260,6 +273,19 @@ class ControlLoop:
                 if left <= 0:
                     break
                 time.sleep(min(left, 0.010))
+
+    def drain_record(self) -> None:
+        """Move new entries of the renderer's block record into the log.
+
+        Control thread while it runs; once more by the owner after the engine
+        has stopped (the release blocks).
+        """
+        if self._record is None:
+            return
+        rows, self._record_next, lost = self._record.read(self._record_next)
+        self.log.blocks_lost += lost
+        if len(rows):
+            self.log.blocks.append(rows)
 
     # --- one tick -----------------------------------------------------------------
 
@@ -392,8 +418,8 @@ class ControlLoop:
         if p is self._last_params:
             return
         self._last_params = p
-        # Logged before the assignment: a callback starting in between uses
-        # the previous targets for one more block (replay sees the same).
+        # The control side's timeline. Which block picked p up depends on
+        # thread timing; the renderer's block record says (audio.record).
         self.log.params.append((now, p.log2f, p.amp, p.snap_id))
         self.engine.set_params(p)
 
