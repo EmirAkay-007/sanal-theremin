@@ -22,7 +22,8 @@ Lost blocks (docs/kararlar.md, PR #4 review): PortAudio's WASAPI host API did
 not raise output_underflow when the GIL load made the stream skip blocks
 (Windows, 2026-10-19), so the B acceptance criterion counts them from the
 entry times instead: blocks expected from the elapsed time minus callbacks
-that happened (count_blocks).
+that happened (count_blocks). Loss events (loss_events) say when it
+happened: the moments the deficit rose for good by at least one block.
 """
 
 from __future__ import annotations
@@ -108,6 +109,12 @@ class BlockCount:
         return 1e6 * self.lost / self.expected if self.expected > 0 else float("nan")
 
 
+def _anchor(t_enter: np.ndarray, skip_start_s: float) -> int:
+    n = int(t_enter.size)
+    a = int(np.searchsorted(t_enter, t_enter[0] + skip_start_s))
+    return 0 if a >= n - 1 else a        # run shorter than the skip: count from the start
+
+
 def count_blocks(t_enter: np.ndarray, period_s: float, skip_start_s: float = DEFAULT_SKIP_START_S,
                  unrecorded: int = 0) -> BlockCount:
     """Block accounting over callback entry times (seconds, any origin).
@@ -118,14 +125,78 @@ def count_blocks(t_enter: np.ndarray, period_s: float, skip_start_s: float = DEF
     n = int(t_enter.size)
     if n < 2:
         return BlockCount(0.0, 0.0, float(n), n, 0.0, period_s)
-    a = int(np.searchsorted(t_enter, t_enter[0] + skip_start_s))
-    if a >= n - 1:                       # run shorter than the skip: count from the start
-        a = 0
+    a = _anchor(t_enter, skip_start_s)
     span = float(t_enter[-1] - t_enter[a])
     expected = span / period_s + 1.0
     delivered = n - a + unrecorded
     return BlockCount(float(t_enter[a] - t_enter[0]), span, expected, delivered,
                       expected - delivered, period_s)
+
+
+@dataclass
+class LossEvent:
+    t_s: float       # entry time of the first callback after the gap, from the first callback
+    blocks: float    # lasting rise of the deficit
+
+
+# A late callback that the following ones make up for within this window is
+# not a loss.
+EVENT_WINDOW_S = 1.0
+# Rises closer together than this are one event (see loss_events).
+EVENT_GROUP_S = 0.25
+# One block, less 0.1 for the jitter of the floor itself: with 0-3 ms jitter
+# a single lost block measured 0.99 in tests.
+EVENT_MIN_BLOCKS = 0.9
+
+
+def loss_events(t_enter: np.ndarray, period_s: float, skip_start_s: float = DEFAULT_SKIP_START_S,
+                window_s: float = EVENT_WINDOW_S, group_s: float = EVENT_GROUP_S,
+                min_blocks: float = EVENT_MIN_BLOCKS) -> list[LossEvent]:
+    """Moments where the block deficit rose for good by at least min_blocks.
+
+    deficit[k] = (t[k] - t[a]) / period - (k - a), from the anchor a as in
+    count_blocks. Its floor[k] = min(deficit[k : k + window]) looks ahead:
+      - a late callback raises the deficit until the next callbacks catch
+        up; within the window the floor does not move: no event;
+      - a lost block raises the deficit for good, so the floor steps up at
+        the first callback after the gap;
+      - a clock-rate difference moves the floor by ppm * 1e-6 per callback
+        (2e-5 at 20 ppm): far below any step.
+    Callbacks arrive in bursts (WASAPI shared hands PortAudio a device period
+    at a time) and with jitter, so the floor also climbs in small steps over
+    the last burst pattern before a step. Rises (> 0.1 block) within group_s
+    of each other are one event; its size is the floor after the group minus
+    the floor group_s before the group (not earlier than the previous
+    event), its time that of the largest single rise. Needs a full window
+    ahead, so the last window_s of a run is not searched.
+    """
+    n = int(t_enter.size)
+    w = max(2, int(round(window_s / period_s)))
+    if n < 2:
+        return []
+    a = _anchor(t_enter, skip_start_s)
+    tt = t_enter[a:]
+    if tt.size < w + 2:
+        return []
+    deficit = (tt - tt[0]) / period_s - np.arange(tt.size)
+    floor = np.lib.stride_tricks.sliding_window_view(deficit, w).min(axis=1)
+    rise = np.diff(floor)                         # rise[k] = floor[k + 1] - floor[k]
+    cand = np.flatnonzero(rise > 0.1)
+    events: list[LossEvent] = []
+    if cand.size == 0:
+        return events
+    t_cand = tt[cand + 1]
+    breaks = np.flatnonzero(np.diff(t_cand) > group_s) + 1
+    prev_end = 0
+    for group in np.split(cand, breaks):
+        first, last = int(group[0]), int(group[-1])
+        before = max(prev_end, int(np.searchsorted(tt, tt[first] - group_s)))
+        size = float(floor[last + 1] - floor[min(before, first)])
+        prev_end = last + 1
+        if size >= min_blocks:
+            k = int(group[np.argmax(rise[group])]) + 1
+            events.append(LossEvent(float(tt[k] - t_enter[0]), size))
+    return events
 
 
 @dataclass
@@ -155,6 +226,7 @@ class Summary:
     underflows: int
     underflow_times_s: list[float]
     blocks: BlockCount
+    events: list[LossEvent]
 
 
 def summarize(t: np.ndarray, d: np.ndarray, u: np.ndarray, i: np.ndarray, period_s: float,
@@ -172,6 +244,7 @@ def summarize(t: np.ndarray, d: np.ndarray, u: np.ndarray, i: np.ndarray, period
         underflows=int(np.count_nonzero(u)),
         underflow_times_s=[float(x) for x in t[u.astype(bool)]],
         blocks=count_blocks(t, period_s, skip_start_s, lost_entries),
+        events=loss_events(t, period_s, skip_start_s),
     )
 
 

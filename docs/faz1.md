@@ -129,20 +129,22 @@ Her senaryonun sonunda Bölüm 2'deki blok, en sonda bir özet tablosu:
 
 ```
 Summary
-  scenario switch callbacks lost blk >20 ms int max dur max uf flag  mandatory
-  idle          1         …        …      …       …       …       …  …
-  cpu           1         …        …      …       …       …       …  …
-  gil           1         …        …      …       …       …       …  …
+  scenario switch callbacks lost blk events >20 ms int max dur max uf flag  mandatory
+  idle          1         …        …      …      …       …       …       …  …
+  cpu           1         …        …      …      …       …       …       …  …
+  gil           1         …        …      …      …       …       …       …  …
 ```
 
 Kabul ölçütü PR #4 incelemesinde değişti ([kararlar.md](kararlar.md)):
 
-- **Zorunlu: kayıp blok ≈ 0** (`MANDATORY lost blocks <= 10`). Kayıp blok, geçen süreye göre çalınması gereken blok sayısından gerçekleşen callback sayısının farkı:
+- **Zorunlu: kayıp blok ≈ 0** (`MANDATORY lost blocks <= 3`). Kayıp blok, geçen süreye göre çalınması gereken blok sayısından gerçekleşen callback sayısının farkı:
   - beklenen = (son callback'in zamanı − çapa callback'in zamanı) / 5,333 ms + 1, gerçekleşen = çapadan sonraki callback sayısı;
   - çapa, ilk callback'ten 1 s sonraki ilk callback (`--skip-start-s`). Neden: stream açılırken PortAudio cihaz tamponunu doldurmak için callback'i birkaç kez art arda çağırabilir; bu bloklar geçen süreyle açıklanmaz ve sayılsalar kaybı eksi gösterirdi;
   - bir callback gecikip sonra art arda gelenlerle telafi edilirse kayıp yoktur (sayı değişmez); telafi edilmeyen her blok seste bir boşluktur;
-  - eşik 10 blok (53 ms ses, `--max-lost-blocks`). Neden sıfır değil: zaman `perf_counter`'la, blok hızı ses kartının saatiyle işliyor. İki saat arasındaki sabit fark (ppm) her senaryoda, idle dahil, aynı yönde küçük bir sayı olarak görünür; ör. 50 ppm, 10 dakikada ~6 blok. Raporun `ppm` alanı bunu gösterir. idle/cpu sonucu bu payı doğrulayacak.
-- **Tanı:** 20 ms'den uzun aralık sayısı, aralık max, süre max.
+  - eşik 3 blok (16 ms ses, `--max-lost-blocks`). Neden sıfır değil: idle/cpu ±1 blok çıktı (+0,5 / −0,9); callback'ler patlamalar halinde geldiği için uç noktaların zamanı sayımı ±2 bloğa kadar oynatıyor. Zaman `perf_counter`'la, blok hızı ses kartının saatiyle işliyor; aradaki fark < 10 ppm ölçüldü (idle 5, cpu −8 ppm; 10 dk'da 1 bloktan az). Raporun `ppm` alanı bunu gösterir.
+- **Tanı:**
+  - **Kayıp olayları** (`loss events`): açığın (beklenen − gerçekleşen) kalıcı olarak ≥ 1 blok arttığı anlar, zamanı (ilk callback'e göre, s) ve büyüklüğüyle (blok). Zaman, boşluktan sonraki ilk callback'in zamanı. Sonradan art arda gelen callback'lerle 1 s içinde telafi edilen gecikmeler ve yavaş saat farkı olay sayılmaz. İlk 20 olay listelenir, toplamı yazılır; hepsi `.json`'da. Ölçümün son 1 s'si aranmaz. Faz 1-C ve Faz 3'te kesintinin ne zaman olduğunu (pencere taşıma, kare işleme vb.) bununla göreceğiz. Yöntem: [plan-faz0-faz1.md](plan-faz0-faz1.md) 3.9.
+  - 20 ms'den uzun aralık sayısı, aralık max, süre max.
 - **Underflow bayrağı** raporda kalıyor ama **WASAPI'de güvenilmez**: GIL yükünde bloklar kaybolurken PortAudio'nun WASAPI sürücüsü `output_underflow`'u kaldırmadı (Windows ölçümü, 2026-10-19). Ölçütte kullanılmıyor.
 - **Callback aralığı:** nominal 256 / 48000 = 5,333 ms. WASAPI shared modunda PortAudio'nun tamponu ~22 ms (`stream.latency`); birkaç blokluk gecikme tampon boşalmadan telafi edilebilir, bu yüzden `max` tek başına kayıp demek değil. `> 10.667 ms` (iki blok) ve `> 20 ms` sayıları gecikmenin ne sıklıkla olduğunu gösterir.
 - Karşılaştırma için: bulut makinesinde (başka donanım, ses kartı yok) callback doğrudan 20 000 kez çağrılınca süre p50 ~21 µs, p99 ~81 µs çıktı; bu senin bilgisayarının sonucu yerine geçmez.
@@ -150,7 +152,7 @@ Kabul ölçütü PR #4 incelemesinde değişti ([kararlar.md](kararlar.md)):
 
 ### 3.3 GIL devir aralığı: `sys.setswitchinterval`
 
-`AudioEngine.start()` süreç genelinde `sys.setswitchinterval(0.001)` yapar, `stop()` önceki değeri geri yükler (karar, PR #4 incelemesi). Neden: switch interval, GIL'i tutan thread'in GIL'i bırakması istenmeden önce en fazla ne kadar çalışacağını belirler. Windows ölçümünde `gil` senaryosunda kayıp blok: 5 ms → ~3940, 1 ms → ~0, 0,5 ms → ~110. 0,5 ms'de GIL o kadar sık el değiştiriyor ki callback'in kendisi de bölünüyor (süre max 42,8 ms).
+`AudioEngine.start()` süreç genelinde `sys.setswitchinterval(0.001)` yapar, `stop()` önceki değeri geri yükler (karar, PR #4 incelemesi). Neden: switch interval, GIL'i tutan thread'in GIL'i bırakması istenmeden önce en fazla ne kadar çalışacağını belirler. Windows ölçümünde `gil` senaryosunda kayıp blok: 5 ms → 3946,6, 1 ms → 5,7 (kulakla duyulmadı), 0,5 ms → 113,3. 0,5 ms'de GIL o kadar sık el değiştiriyor ki callback'in kendisi de bölünüyor (süre max 42,8 ms).
 
 Başka bir değeri karşılaştırmak için `--switch-interval-ms` motorun değerini o çalıştırma için değiştirir, ör. eski varsayılanla:
 

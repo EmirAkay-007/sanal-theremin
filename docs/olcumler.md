@@ -279,20 +279,24 @@ Emir, 2026-10-19. Kararlar: [kararlar.md](kararlar.md) "2026-10-19 — Faz 0 otu
 
 ### Faz 1 B — ses motoru, arayüzsüz (`tools/engine_probe.py`, Emir, 2026-10-19)
 
-Koşullar: aracın ayarları (WASAPI shared, 48000 Hz, blok 256, `latency='low'`); cihaz, seviye ve yük ayrıntısı `engine.txt`'de. Her çalıştırma 10 dk; nominal callback sayısı 600 s × 187,5 = 112 500. Kayıt: `data\faz1\engine.txt` ve `engine_*.npz/.json`. Rehber: [faz1.md](faz1.md).
+Koşullar: aracın ayarları (WASAPI shared, 48000 Hz, blok 256, `latency='low'`); cihaz, seviye ve yük ayrıntısı `engine.txt`'de. Her çalıştırma 10 dk; nominal callback sayısı 600 s × 187,5 = 112 500. Kayıt: `data\faz1\engine.txt`, `reanalyze.txt` ve `engine_*.npz/.json`. Rehber: [faz1.md](faz1.md).
 
-| Senaryo | switchinterval | Callback (nominal 112 500) | > 20 ms aralık | Aralık max | Süre max | Kayıp blok (Emir'in hesabı) | Underflow bayrağı | Kulak | Kayıp blok ölçütü |
+Kayıp blok aracın kendi sayımı (`--reanalyze`, `data\faz1\reanalyze.txt`): ilk callback'ten 1 s sonrasından son callback'e geçen süreye göre beklenen − gerçekleşen callback. Ölçüt: kayıp blok ≤ 3 ([kararlar.md](kararlar.md) "PR #4 incelemesi").
+
+| Senaryo | switchinterval | Callback (nominal 112 500) | Kayıp blok | > 20 ms aralık | Aralık max | Süre max | Underflow bayrağı | Kulak | Ölçüt (≤ 3 blok) |
 |---|---|---|---|---|---|---|---|---|---|
-| idle | 5 ms | 112 563 | 0 | 17,8 ms | | taban | 0 | temiz | PASS |
-| cpu | 5 ms | 112 564 | 0 | 18,5 ms | | taban | 0 | temiz | PASS |
-| gil | 5 ms | 108 622 | 437 | 42,6 ms | 21,5 ms | ~3940 (~21 s ses) | 0 | belirgin tekleme | **FAIL** |
-| gil | 1 ms | 112 559 | 2 | 27,7 ms | 5,3 ms | ~0 | 0 | tekleme yok | PASS |
-| gil | 0,5 ms | 112 451 | 67 | 50,9 ms | 42,8 ms | ~110 | 0 | hafif tekleme | FAIL |
+| idle | 5 ms | 112 563 | 0,5 | 0 | 17,8 ms | 1,2 ms | 0 | temiz | PASS |
+| cpu | 5 ms | 112 564 | −0,9 | 0 | 18,5 ms | 1,4 ms | 0 | temiz | PASS |
+| gil | 5 ms | 108 622 | 3946,6 (~21 s ses) | 437 | 42,6 ms | 21,5 ms | 0 | belirgin tekleme | **FAIL** |
+| gil | 1 ms | 112 559 | 5,7 (~31 ms ses) | 2 | 27,7 ms | 5,3 ms | 0 | tekleme yok | **FAIL** (bilinen risk olarak kabul) |
+| gil | 0,5 ms | 112 451 | 113,3 | 67 | 50,9 ms | 42,8 ms | 0 | hafif tekleme | **FAIL** |
 
-- **Kayıp blok** burada Emir'in hesabı: idle/cpu tabanına (nominalin +63 üstü) göre eksik callback sayısı. Aracın kendi sayımı (`--reanalyze`, ilk callback'ten 1 s sonrasından son callback'e geçen süreye göre beklenen − gerçekleşen) eklenecek; boş hücreler de o çıktıdan dolacak.
-- **Underflow bayrağı** beş çalıştırmada da 0 ve araç beşinde de eski ölçütle "PASS" dedi. PortAudio'nun WASAPI sürücüsü bu kayıplarda `output_underflow` bayrağını kaldırmıyor: WASAPI'de güvenilmez. Kayıp blok sayısı kulakla birebir uyuştu.
+- **Saat farkı ihmal edilebilir:** idle 5 ppm, cpu −8 ppm (10 dk'da 1 bloktan az). ±1 blok ölçüm gürültüsü: callback'ler patlamalar halinde geldiği için uç noktaların zamanı oynuyor (Emir).
+- **gil 1 ms:** 5,7 blok gürültünün üstünde, yani gerçek kayıp; 2 adet > 20 ms aralıkla uyumlu. Kulakla fark edilmedi.
+- **Underflow bayrağı** beş çalıştırmada da 0 ve araç ilk sürümde beşine de "PASS" dedi. PortAudio'nun WASAPI sürücüsü bu kayıplarda `output_underflow` bayrağını kaldırmıyor: WASAPI'de güvenilmez. Kayıp blok sayısı kulakla birebir uyuştu.
 - **switchinterval:** 0,5 ms, 1 ms'den kötü; GIL çok sık el değiştiriyor ve callback'in kendisi de bölünüyor (süre max 42,8 ms).
-- **Sonuç:** ölçüt kayıp bloğa çevrildi ve `AudioEngine.start()` switchinterval'i 1 ms yapıyor ([kararlar.md](kararlar.md) "PR #4 incelemesi"). Kayıp blok > 0 ya da tekleme Faz 1-C / Faz 3'te tekrar görülürse ses motoru ayrı sürece taşınacak ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6).
+- **Kayıp olayları** (zaman ve büyüklük) aracın sonraki sürümüyle eklendi; bu beş kaydın olay sayıları yeniden analizden sonra buraya yazılacak.
+- **Sonuç (B'nin kabulü):** idle ve cpu zorunlu ölçütü geçti; gil 1 ms bilinen risk olarak kabul edildi (gil hiç beklemeyen saf Python döngüsü, büyük ihtimalle gerçek uygulamadan ağır bir üst sınır; varsayım, ölçülecek). `AudioEngine.start()` switchinterval'i 1 ms yapıyor. Faz 1-C / Faz 3'te kayıp blok > 3 ya da duyulur tekleme olursa ses motoru ayrı sürece taşınacak ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6).
 
 ## Faz 2 — El takibi
 

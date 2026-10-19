@@ -36,9 +36,9 @@ GIL switch interval: start() sets sys.setswitchinterval(0.001) for the whole
 process and stop() restores the previous value (docs/kararlar.md, PR #4
 review). CPython asks a thread holding the GIL to release it after the switch
 interval; with the default 5 ms a busy Python thread made the callback wait
-long enough to skip ~3940 blocks in 10 minutes on Windows, with 1 ms ~0, and
-with 0.5 ms ~110 (the GIL changed hands so often that the callback itself was
-interrupted). Python code in other threads runs with more thread switches.
+long enough to skip 3947 blocks in 10 minutes on Windows, with 1 ms 5.7 (not
+heard), and with 0.5 ms 113 (the GIL changed hands so often that the callback
+itself was interrupted). Python code in other threads runs with more thread switches.
 
 sounddevice is imported when a stream is opened, not at module import, so
 the callback, the counters and the start/stop logic can be tested without

@@ -24,7 +24,7 @@ import numpy as np
 
 from theremin.audio.dsp import BLOCK_SIZE, SAMPLE_RATE, Renderer
 from theremin.audio.engine import AudioEngine, release_time_s
-from theremin.audio.stats import CallbackRing, Percentiles, StatsCollector, count_blocks
+from theremin.audio.stats import CallbackRing, Percentiles, StatsCollector, count_blocks, loss_events
 from theremin.mapping import RELEASE_TAU_S, Params, db_to_gain
 
 N = BLOCK_SIZE
@@ -51,6 +51,48 @@ def schedule(duration_s: float, skip: list[tuple[int, int]] = (), seed: int = 3)
     t = t[keep]
     burst = np.array([0.0, 0.0001, 0.0002, 0.0003])
     return np.sort(np.concatenate([burst, t + 0.001]))
+
+
+def wasapi_schedule(duration_s: float, stalls: dict[int, float] | None = None, ppm: float = 0.0,
+                    seed: int = 5, target: int = 960) -> tuple[np.ndarray, int]:
+    """Callback entry times as WASAPI shared + PortAudio produce them.
+
+    The audio engine takes 480 frames every 10 ms (device period, 0-0.5 ms
+    wake-up jitter); at each period PortAudio calls the callback back to back
+    (30 us apart) until `target` frames are buffered. stalls = {period index:
+    seconds the callback thread is blocked} (GIL wait): periods during the
+    stall still consume, and if the buffer runs dry the engine plays silence
+    for the missing frames (they are lost). ppm: the sound card clock against
+    perf_counter. Returns (times, lost frames).
+    """
+    stalls = stalls or {}
+    rng = np.random.default_rng(seed)
+    tick = 0.010 * (1.0 + ppm * 1e-6)
+    times: list[float] = []
+    state = {"buffered": 0, "lost": 0}
+
+    def refill(at: float) -> None:
+        while state["buffered"] < target:
+            times.append(at)
+            at += 30e-6
+            state["buffered"] += 256
+
+    refill(0.0)
+    free_at, pending = 0.0, False
+    for i in range(1, int(duration_s / 0.010)):
+        t = i * tick + rng.uniform(0.0, 0.0005)
+        if pending and free_at <= t:
+            refill(free_at)
+            pending = False
+        state["buffered"] -= 480
+        if state["buffered"] < 0:
+            state["lost"] += -state["buffered"]
+            state["buffered"] = 0
+        if i in stalls:
+            free_at, pending = t + stalls[i], True
+        elif not pending:
+            refill(t)
+    return np.array(times), state["lost"]
 
 
 class FakeStream:
@@ -404,6 +446,34 @@ class StatsTest(unittest.TestCase):
         self.assertAlmostEqual(b.lost, 0.0, places=9)
         self.assertEqual(count_blocks(np.empty(0), PERIOD).lost, 0.0)
 
+    def test_loss_events_two_losses_one_recovered_delay_and_drift(self):
+        """Emir's case: 2 losses + 1 late callback made up for + 20 ppm -> 2 events."""
+        stalls = {10_000: 0.040, 20_000: 0.008, 30_000: 0.060}    # at 100 s, 200 s, 300 s
+        t, lost_frames = wasapi_schedule(600.0, stalls, ppm=20.0)
+        events = loss_events(t, PERIOD)
+        self.assertEqual(len(events), 2)
+        self.assertAlmostEqual(events[0].t_s, 100.04, delta=0.02)    # first callback after the stall
+        self.assertAlmostEqual(events[1].t_s, 300.06, delta=0.02)
+        # Sizes match the frames the model lost (within the burst pattern).
+        self.assertAlmostEqual(sum(e.blocks for e in events), lost_frames / 256, delta=0.5)
+        self.assertTrue(all(e.blocks >= 1.0 for e in events))
+
+    def test_loss_events_none_without_loss(self):
+        for ppm in (0.0, 20.0, -20.0):
+            t, lost_frames = wasapi_schedule(600.0, {20_000: 0.008}, ppm=ppm)
+            self.assertEqual(lost_frames, 0)
+            self.assertEqual(loss_events(t, PERIOD), [], ppm)
+            # The drift shows in the total (20 ppm ~ 2 blocks in 10 min), not as events.
+            self.assertLess(abs(count_blocks(t, PERIOD).lost - 112.5 * ppm / 1000 * 1.0), 1.5)
+        self.assertEqual(loss_events(schedule(600.0), PERIOD), [])
+
+    def test_loss_events_uniform_jitter_and_short_runs(self):
+        t = schedule(120.0, skip=[(3000, 3), (9000, 1), (15000, 12)])
+        events = loss_events(t, PERIOD)
+        self.assertEqual([round(e.blocks) for e in events], [3, 1, 12])
+        self.assertEqual(loss_events(schedule(0.5), PERIOD), [])   # shorter than the window
+        self.assertEqual(loss_events(np.empty(0), PERIOD), [])
+
     def test_percentiles_empty(self):
         p = Percentiles.of(np.empty(0))
         self.assertTrue(math.isnan(p.p50))
@@ -470,8 +540,8 @@ class ProbeToolTest(unittest.TestCase):
         info = {"load": "no load", "switch_interval_ms": 1.0, "stream_latency_ms": 22.0,
                 "duration_s": 30.0, "stop_reached": True}
         text = self.probe.format_report("idle", s, counters, info)
-        self.assertIn("MANDATORY lost blocks <= 10: PASS", text)
-        self.assertIn("DIAGNOSTIC intervals > 20 ms: 0", text)
+        self.assertIn("MANDATORY lost blocks <= 3: PASS", text)
+        self.assertIn("DIAGNOSTIC loss events: 0; intervals > 20 ms: 0", text)
         self.assertIn("not reliable on WASAPI", text)
         self.assertTrue(self.probe.verdicts(s)["mandatory_lost_blocks"])
         self.assertFalse(self.probe.verdicts(s, max_lost=-5)["mandatory_lost_blocks"])
@@ -518,6 +588,8 @@ class ProbeToolTest(unittest.TestCase):
             text = out.getvalue()
             self.assertEqual(code, 1)                         # gil lost 65 blocks
             self.assertIn("[gil] gil; switchinterval 5.0 ms", text)
+            self.assertIn("loss events 2: t = ", text)
+            self.assertRegex(text, r"gil +5 +\d+ +6[4-6]\.\d +2 ")    # events column
             self.assertRegex(text, r"LOST 6[4-6]\.\d")
             self.assertRegex(text, r"idle .* PASS")
             self.assertRegex(text, r"gil .* FAIL")
@@ -530,7 +602,7 @@ class ProbeToolTest(unittest.TestCase):
     def test_reanalyze_argument(self):
         a = self.probe.parse_args(["--reanalyze", "data/faz1/engine_*.npz"])
         self.assertEqual(a.reanalyze, ["data/faz1/engine_*.npz"])
-        self.assertEqual(a.max_lost_blocks, 10.0)
+        self.assertEqual(a.max_lost_blocks, 3.0)
 
 
 def _quiet():

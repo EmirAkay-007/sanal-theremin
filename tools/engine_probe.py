@@ -18,11 +18,14 @@ mouse / camera loop will in Phase 1 C. A stats thread drains the callback
 ring; the report is computed after the run, outside the callback.
 
 Acceptance (docs/kararlar.md, PR #4 review, 2026-10-19):
-  mandatory   lost blocks ~ 0 in every scenario (at most --max-lost-blocks):
-              blocks expected from the time between the first callback after
-              start-up (--skip-start-s) and the last one, minus the callbacks
-              that happened. A skipped block is a gap in the sound.
-  diagnostic  intervals longer than 20 ms, interval max, duration max.
+  mandatory   lost blocks ~ 0 in every scenario (at most --max-lost-blocks,
+              default 3): blocks expected from the time between the first
+              callback after start-up (--skip-start-s) and the last one,
+              minus the callbacks that happened. A skipped block is a gap in
+              the sound.
+  diagnostic  loss events (when the deficit rose for good by >= 1 block, with
+              time and size), intervals longer than 20 ms, interval max,
+              duration max.
 The underflow flag is still reported, but PortAudio's WASAPI host API did not
 raise it for the blocks lost under GIL load: it is not reliable there.
 
@@ -66,7 +69,10 @@ DEFAULT_OUT = REPO_ROOT / "data" / "faz1"
 SCENARIOS = ("idle", "cpu", "gil")
 PERIOD_S = BLOCK_SIZE / SAMPLE_RATE
 NOMINAL_INTERVAL_MS = 1000.0 * PERIOD_S
-DEFAULT_MAX_LOST = 10.0
+# idle / cpu on Windows: +0.5 / -0.9 blocks (5 / -8 ppm); end-point timing
+# moves the count by up to ~2 blocks because callbacks arrive in bursts.
+DEFAULT_MAX_LOST = 3.0
+MAX_EVENTS_LISTED = 20
 LONG_INTERVAL_MS = 20.0
 UNDERFLOW_NOTE = "not reliable on WASAPI: not raised for lost blocks; reported only"
 
@@ -229,6 +235,7 @@ def format_report(scenario: str, s: Summary, counters: dict, info: dict,
         f"  callbacks {s.callbacks} in {s.elapsed_s:.1f} s, lost ring entries {s.lost}",
         f"  blocks from {b.anchor_s:.2f} s to the end ({b.span_s:.1f} s): expected {b.expected:.1f}, "
         f"delivered {b.delivered}, LOST {b.lost:.1f} ({b.lost_s * 1000:.0f} ms of audio, {b.lost_ppm:.0f} ppm)",
+        f"  loss events {len(s.events)}" + (f": {format_events(s.events)}" if s.events else ""),
         f"  callback duration ms: p50 {s.duration_ms.p50:.3f}  p99 {s.duration_ms.p99:.3f}  "
         f"max {s.duration_ms.max:.3f}",
         f"  callback interval ms: p50 {s.interval_ms.p50:.3f}  p99 {s.interval_ms.p99:.3f}  "
@@ -244,12 +251,21 @@ def format_report(scenario: str, s: Summary, counters: dict, info: dict,
         lines.append(f"  stop: release reached the floor = {info['stop_reached']}")
     lines += [
         f"  MANDATORY lost blocks <= {max_lost:g}: {'PASS' if v['mandatory_lost_blocks'] else 'FAIL'}",
-        f"  DIAGNOSTIC intervals > {LONG_INTERVAL_MS:g} ms: {s.intervals_over_ms.get(LONG_INTERVAL_MS, '?')}; "
+        f"  DIAGNOSTIC loss events: {len(s.events)}; "
+        f"intervals > {LONG_INTERVAL_MS:g} ms: {s.intervals_over_ms.get(LONG_INTERVAL_MS, '?')}; "
         f"interval max {s.interval_ms.max:.1f} ms; duration max {s.duration_ms.max:.1f} ms",
     ]
     if scenario == "gil" and "gil_loops" in info:
         lines.append(f"  gil thread loops: {info['gil_loops']}")
     return "\n".join(lines)
+
+
+def format_events(events) -> str:
+    """'t = 12.34 s: 1.9 blk, ...'; long lists are cut, the total is given."""
+    shown = ", ".join(f"t = {e.t_s:.2f} s: {e.blocks:.1f} blk" for e in events[:MAX_EVENTS_LISTED])
+    if len(events) > MAX_EVENTS_LISTED:
+        shown += f", ... ({len(events) - MAX_EVENTS_LISTED} more)"
+    return shown + f" (sum {sum(e.blocks for e in events):.1f} blk)"
 
 
 def summary_doc(summary: Summary) -> dict:
@@ -274,13 +290,13 @@ def save(out_dir: Path, scenario: str, stamp: str, collector: StatsCollector, su
 
 def summary_table(rows: list[tuple[str, dict, Summary]], max_lost: float) -> str:
     lines = ["Summary",
-             f"  {'scenario':8s} {'switch':>6s} {'callbacks':>9s} {'lost blk':>8s} {'>20 ms':>6s} "
+             f"  {'scenario':8s} {'switch':>6s} {'callbacks':>9s} {'lost blk':>8s} {'events':>6s} {'>20 ms':>6s} "
              f"{'int max':>7s} {'dur max':>7s} {'uf flag':>7s}  mandatory"]
     for scenario, info, s in rows:
         switch = info.get("switch_interval_ms")
         passed = verdicts(s, max_lost)["mandatory_lost_blocks"]
         lines.append(f"  {scenario:8s} {'?' if switch is None else f'{switch:g}':>6s} {s.callbacks:9d} "
-                     f"{s.blocks.lost:8.1f} {s.intervals_over_ms.get(LONG_INTERVAL_MS, 0):6d} "
+                     f"{s.blocks.lost:8.1f} {len(s.events):6d} {s.intervals_over_ms.get(LONG_INTERVAL_MS, 0):6d} "
                      f"{s.interval_ms.max:7.1f} {s.duration_ms.max:7.1f} {s.underflows:7d}  "
                      f"{'PASS' if passed else 'FAIL'}")
     return "\n".join(lines)
