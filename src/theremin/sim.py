@@ -193,9 +193,9 @@ def default_scenario() -> list[Segment]:
     """Ear-test scenario: silence, sweep, steady note, hand losses, jumps, fades."""
     v = 0.8
     return [
-        Segment(0.0, 1.5, _const(0.5, 0.0), "hand down: silence (dead zone)"),
+        Segment(0.0, 1.5, _const(0.0, 0.0), "hand down: silence (dead zone)"),
         Segment(1.5, 5.5, lambda t: (t / 4.0, v), "slow 3-octave sweep up"),
-        Segment(5.5, 7.5, _const(0.5, v), "steady note (vibrato audible if on)"),
+        Segment(5.5, 7.5, _const(0.5, v), "jump down to the middle, steady note (vibrato if on)"),
         Segment(7.5, 7.58, _lost, "hand lost 80 ms (within hold)"),
         Segment(7.58, 8.5, _const(0.5, v), "back, same place: no snap"),
         Segment(8.5, 9.0, _lost, "hand lost 500 ms: release"),
