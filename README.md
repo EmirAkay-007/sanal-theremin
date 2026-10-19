@@ -10,8 +10,13 @@ comparison.
 
 ## Status
 
-**Phase 0: environment and measurements.** The repository holds the setup
-scripts and the design documents. No application code yet.
+**Phase 0 (environment and measurements) is done; Phase 1 (audio engine) is
+next.** The repository holds the setup scripts, the Phase 0 measurement tools
+(`tools/`, run guide in [`docs/faz0.md`](docs/faz0.md)), the measured numbers
+([`docs/olcumler.md`](docs/olcumler.md)) and the design documents. Phase 0
+settled WASAPI shared mode, 256-sample blocks at 48000 Hz and the DSHOW camera
+backend at 640x480 ([`docs/kararlar.md`](docs/kararlar.md)). No application
+code yet.
 
 | Phase | Scope |
 |---|---|

@@ -115,7 +115,7 @@ ffmpeg -hide_banner -f dshow -list_options true -i video="<kamera adı>"
 ```
 **Neden:** Windows'ta `v4l2-ctl`'in karşılığı yok; ffmpeg, **DirectShow** sürücüsünün sunduğu her `vcodec=mjpeg` / `pixel_format=yuyv422` × çözünürlük × fps kombinasyonunu listeler. Aradığımız: MJPG 640×480 veya 1280×720'de 60 fps var mı? Sıkıştırmasız format (YUY2/NV12) USB bant genişliği yüzünden yüksek çözünürlükte genelde düşük fps verir; MJPG bu yüzden önerilir.
 
-**MSMF tarafı:** Media Foundation için hazır bir listeleme komutu yok. Bu yüzden **kamera sondası** aracı (`tools/camera_probe.py`, sonraki adımda yazılacak), OpenCV'de hem `CAP_DSHOW` hem `CAP_MSMF` ile şunları dener ve yazar:
+**MSMF tarafı:** Media Foundation için hazır bir listeleme komutu yok. Bu yüzden **kamera sondası** aracı (`tools/camera_probe.py`; çalıştırma: [faz0.md](faz0.md)), OpenCV'de hem `CAP_DSHOW` hem `CAP_MSMF` ile şunları dener ve yazar:
 - istenen MJPG + çözünürlük + fps ayarının **gerçekte** kabul edilip edilmediği (`get` ile geri okunur),
 - kameranın açılma süresi,
 - 300 karede ölçülen gerçek fps ve kare aralıklarının dağılımı,
@@ -127,7 +127,7 @@ ffmpeg -hide_banner -f dshow -list_options true -i video="<kamera adı>"
 
 ### Adım 5 — Kamera gecikmesi (cam-to-screen)
 
-Yöntem (karar 4; araç `tools/cam_latency.py`, sonraki adımda yazılacak): Ekranda milisaniyelik bir sayaç göster, kamerayı ekrana çevir, kameranın yakaladığı kareyi sayacın yanında göster. Telefonla bu ekranın fotoğrafını çek: canlı sayaç − karedeki sayaç = kamera + işleme + ekran gecikmesi. 10–20 örneğin ortalaması alınır; DSHOW ve MSMF için ayrı.
+Yöntem (karar 4; araç `tools/cam_latency.py`; çalıştırma: [faz0.md](faz0.md)): Ekranda milisaniyelik bir sayaç göster, kamerayı ekrana çevir, kameranın yakaladığı kareyi sayacın yanında göster. Telefonla bu ekranın fotoğrafını çek: canlı sayaç − karedeki sayaç = kamera + işleme + ekran gecikmesi. 10–20 örneğin ortalaması alınır; DSHOW ve MSMF için ayrı.
 **Neden:** Bütçedeki en büyük kalem (40–100 ms, tahmin) kamera; tahmin yerine rakam gerekiyor.
 
 ### Adım 6 — Ses yolu: ne çalışıyor, hangi ayarlarla?
@@ -149,7 +149,7 @@ mmsys.cpl
 
 ### Adım 7 — Ses gecikmesi ve kesinti testi
 
-1. **Raporlanan gecikme:** (`tools/audio_probe.py`, sonraki adımda yazılacak) WASAPI shared ve exclusive (`sd.WasapiSettings(exclusive=True)`), blok 128/256/512 için stream açılıp `stream.latency` yazdırılır.
+1. **Raporlanan gecikme:** (`tools/audio_probe.py`; çalıştırma: [faz0.md](faz0.md)) WASAPI shared ve exclusive (`sd.WasapiSettings(exclusive=True)`), blok 128/256/512 için stream açılıp `stream.latency` yazdırılır.
 2. **Ölçülen gecikme (loopback):** Hoparlörden bir tık çalınır, dahili mikrofonla aynı anda kaydedilir; çalma ile kayıttaki tık arasındaki fark = çıkış + giriş gecikmesi. Bu bir **üst sınırdır** (giriş de dahil).
 3. **Kesinti (underrun):** Callback'in `status.output_underflow` bayrağı sayılır. Ayrıca **LatencyMon** (Resplendence, ücretsiz) birkaç dakika çalıştırılır. **Neden:** Windows laptoplarda sürücülerin (GPU, Wi-Fi, ACPI) uzun DPC/ISR süreleri, bizim kodumuz ne kadar iyi olursa olsun ses çıtırtısı yapar. LatencyMon hangi sürücünün sorumlu olduğunu gösterir; sorunun bizde mi sistemde mi olduğunu ayırır.
 
@@ -312,7 +312,7 @@ Bununla:
 | 5 | Ana platform | Windows 11; Ubuntu ölçümü Faz 3'ten sonra |
 | 6 | Harici 60 fps kamera | Faz 0 rakamlarından sonra |
 
-Ölçümle karar verilecek (açık): WASAPI shared / exclusive; kamera backend'i DSHOW / MSMF.
+Ölçümle karar verilecek (açık): WASAPI shared / exclusive; kamera backend'i DSHOW / MSMF. **2026-10-19 Faz 0 kapanışında karar verildi:** WASAPI shared, kamera DSHOW 640×480, harici kamera kapsam dışı (6), blok 256 (8), 48000 Hz (9); ayrıntı [kararlar.md](kararlar.md).
 
 ### Faz 1
 
@@ -345,3 +345,21 @@ Avuç merkezi gibi n noktanın ortalamasının gürültüyü ~√n azaltacağı 
 
 - **Titreme:** El sabitken avuç merkezinin titremesi ile tek bir noktanın titremesi ayrı ayrı ölçülür (px ve cent cinsinden). Oran, ortalamanın gerçek kazancını verir.
 - **Vibrato landmark'lara ulaşıyor mu:** 6 Hz vibrato 30 fps'te döngü başına yalnızca 5 kare demek. Kasıtlı 6 Hz vibrato yapılırken kontrol sinyalinin spektrumunda 6 Hz tepe görülüyor mu, genliği ne kadar?
+
+---
+
+## 6. Açık notlar (karar değil)
+
+- **Faz 3, kamera fps kontrolü (Emir, 2026-10-14).** Faz 0'da düşük ışık telafisi açıkken kamera ~15–20 fps'e düştü; kapatınca 30 fps ([olcumler.md](olcumler.md) "Kamera — bulgular"). Ayar sürücüde kalıcı ama sürücü güncellemesi veya başka bir uygulama onu geri açabilir. Bu yüzden uygulama açılışta **benzersiz fps'i** (bir önceki kareyle aynı olmayan kareler) ve **benzersiz kare aralığı p50'sini** ölçsün ve uyarsın.
+  - **Önerilen eşik (Emir, 2026-10-14; Faz 3'te kesinleşir):** benzersiz fps < 25 **veya** benzersiz aralık p50 > 40 ms ise uyar.
+  - Gerekçe: normal durum (telafi kapalı) 28,8–29,9 fps / p50 32 ms; arıza (telafi açık) 15–20 fps / p50 48–64 ms. Eşik iki bölgenin ortasında ve her iki tarafa ~4–5 fps / ~8 ms pay bırakıyor.
+  - İki ölçüt birlikte: fps kopya karelerle yanıltılabiliyor, p50 tek tük gecikmelere duyarsız.
+  - Uyarı mesajı kullanıcıya düşük ışık telafisini kapatmasını söylesin ve [faz0.md](faz0.md) 3.3'teki adımı göstersin. Kare sayısına bakılmaz: MSMF kare kopyalayarak ortalamayı 30 fps'te tutabiliyor (oturum 2'de 300 karenin 11–12'si kopya), düşüş ancak benzersiz karelerle yakalanır.
+- **Faz 2, pozlamayı kısa sabitlemek (Emir, 2026-10-19; karar değil).** Kazancı: gecikme ve hareket bulanıklığı azalır. Koyu/gürültülü görüntünün MediaPipe'a etkisi ölçülecek. Gerekçe ve ilk not: Oturum 3'te düşük ışık telafisi kapalıyken de kamera koyu bir sahneye bakınca 19,96 fps'e (p50 48 ms) indi; aynı yerde beyaz sahneyle 29,95 fps (p50 32 ms). fps'i odanın ışığı değil, kameranın gördüğü sahnenin parlaklığı belirliyor; değerler basamaklı (30 / 20 / 15 fps). Hipotez: 50 Hz titreme önleme, pozlamayı 10 ms katlarında seçiyor ([olcumler.md](olcumler.md) Oturum 3).
+  - Seçenek: uygulama otomatik pozlamayı kapatıp pozlamayı kendisi sabitler (`CAP_PROP_AUTO_EXPOSURE` / `CAP_PROP_EXPOSURE`).
+  - Artısı: fps ışıktan bağımsız olur, hareket bulanıklığı azalır.
+  - Eksisi: görüntü koyu ve gürültülü olur.
+  - MediaPipe'ın koyu ve gürültülü görüntüye dayanıklılığı Faz 2'de ölçülecek; karar o rakamla.
+  - İlişkili: yukarıdaki Faz 3 fps uyarısı, telafi kapalıyken koyu sahnede de tetiklenir (19,96 fps < 25, p50 48 ms > 40). Uyarı metninin yalnız telafiyi mi, sahne parlaklığını da mı söyleyeceği o zaman belirlenir.
+- **Faz 1/4, glide τ ve One Euro parametreleri (Emir, 2026-10-19; karar değil).** Gecikme bütçesiyle birlikte seçilecek ([olcumler.md](olcumler.md) "Faz 0 özeti": toplam ~110 ms, en büyük kalem kamera).
+- **Faz 4, kontrol sinyalinde kısa vadeli öngörü (Emir, 2026-10-19; karar değil).** El hızından ~20–30 ms ileri tahmin; deney. Hedefi aşma riski ölçülecek.

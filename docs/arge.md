@@ -175,6 +175,8 @@ El noktalarını bulmak çözülmüş bir problem. Theremin'in asıl "beyni" bu 
 - 30 fps kamerayla < ~80 ms.
 - 60 fps kamerayla < ~50 ms.
 
+2026-10-19 (Faz 0 kapanışı, [kararlar.md](kararlar.md)): "30 fps'te < 80 ms" bu kamerayla tutmuyor; ölçülen kamera + ekran 69 ms, bütçe toplamı ~110 ms ([olcumler.md](olcumler.md) "Faz 0 özeti"). Harici kamera kapsam dışı. Kabul edilebilirlik Faz 3'te çalarak değerlendirilecek.
+
 **Theremin ne kadar tolere eder?** Theremin sürekli bir enstrümandır; çalan kişi kulağıyla sürekli düzeltir. Bu yüzden davul gibi vurmalı enstrümanlara göre gecikmeye daha toleranslıdır. Yine de gecikme arttıkça kayma ve vibrato hissi bozulur.
 
 ### Gecikmeyi azaltma yolları

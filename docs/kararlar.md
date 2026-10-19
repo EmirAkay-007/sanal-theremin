@@ -15,9 +15,9 @@ Kaynak: Emir'in `faz0-faz1-plan.md` incelemesi.
 |---|---|---|
 | 1 | Ortam aracı | `venv` + `pip` |
 | 4 | Kamera gecikmesi ölçüm yöntemi | Ekranda ms sayacı + telefon fotoğrafı |
-| 6 | Harici 60 fps kamera | Karar Faz 0 rakamlarından sonra |
+| 6 | Harici 60 fps kamera | Karar Faz 0 rakamlarından sonra. **2026-10-19: kapsam dışı** (aşağıda). |
 | 7 | Ses motoru başlangıcı | `sounddevice` + NumPy |
-| 8 | Blok boyutu | 256 örnek (Faz 0 ölçümünden sonra kesinleşir) |
+| 8 | Blok boyutu | 256 örnek (Faz 0 ölçümünden sonra kesinleşir). **2026-10-19'da kesinleşti: 256** (aşağıda). |
 | 14 | Faz 1 tınısı | Yalnızca sinüs |
 | 15 | Fare arayüzü | OpenCV penceresi |
 | 16 | Kamera simülasyon modu | Faz 1'de var |
@@ -29,13 +29,13 @@ Kaynak: Emir'in `faz0-faz1-plan.md` incelemesi.
 | 2 | Python sürümü | **3.12**, Windows'ta `py` launcher ile (`py -3.12`). Ubuntu'yla aynı sürüm, karşılaştırma temiz kalsın. |
 | 3 | ROS izolasyonu | Windows'ta geçersiz (ROS yok). Yalnızca ileride Ubuntu testi için: `scripts/setup_venv.sh` venv'in `activate` betiğine `unset PYTHONPATH` ekler; `.vscode/settings.json`'da `PYTHONPATH` yalnızca `linux` anahtarında temizlenir. |
 | 5 | Ana platform | **Windows 11** ana platform. Ubuntu 24.04 Faz 3'te karşılaştırma için test edilir; Ubuntu ölçümü Faz 3'ten sonra. |
-| 9 | Örnekleme hızı | Ses cihazının Windows'taki varsayılan biçimi (Ses ayarları → cihaz özellikleri → Gelişmiş). WASAPI paylaşımlı modda stream hızı bununla eşleşmeli. Faz 0 ölçümünden sonra kesinleşir. |
+| 9 | Örnekleme hızı | Ses cihazının Windows'taki varsayılan biçimi (Ses ayarları → cihaz özellikleri → Gelişmiş). WASAPI paylaşımlı modda stream hızı bununla eşleşmeli. Faz 0 ölçümünden sonra kesinleşir. **2026-10-19'da kesinleşti: 48000 Hz** (aşağıda). |
 | 10 | Yumuşatma yöntemi | Madde düştü; yerine Düzeltme 1. |
 | 11 | Glide süresi | τ varsayılan **15 ms**, ayarlanabilir. Kesin değer simülasyonda kulakla seçilecek. |
 | 12 | Perde aralığı | **3 oktav** (≈ 9 cent/px), ayarlanabilir. |
 | 13 | Ses eğrisi ve yönü | Taban **−40 dB**, el aşağı = sessiz. `u_v = 0` tam sessizlik demek. |
 
-Açık kalan, numarasız iki konu: WASAPI shared/exclusive seçimi ve kamera backend'i (DSHOW/MSMF). İkisi de Faz 0'da ölçülüp rakamla karar verilecek.
+Açık kalan, numarasız iki konu: WASAPI shared/exclusive seçimi ve kamera backend'i (DSHOW/MSMF). İkisi de Faz 0'da ölçülüp rakamla karar verilecek. **2026-10-19'da kapandı: shared, DSHOW** (aşağıda).
 
 ### Düzeltmeler
 
@@ -71,3 +71,46 @@ Açık kalan, numarasız iki konu: WASAPI shared/exclusive seçimi ve kamera bac
 | `.vscode/` | Yalnızca `settings.json` repoya girer. Yorumlayıcı yolu sabit yazılmaz. Linux anahtarında `"PYTHONPATH": null` (null değişkeni siler, boş string tanımlı bırakır). |
 | Lisans | Şimdilik yok; repo private. Public'e geçerken eklenecek. |
 | libportaudio2 | Bulutta yoksa `sounddevice` import hatası kurulum hatası sayılmaz. |
+
+---
+
+## 2026-10-13 — Faz 0 ölçüm araçları (Thread 2) kararları
+
+Kaynak: Emir'in Thread 2 önerisine onayı ve cevapları. Çalıştırma rehberi: [faz0.md](faz0.md).
+
+| Konu | Karar |
+|---|---|
+| OpenCV sürümü | Araçlar OpenCV 5'e (lock'ta `opencv-contrib-python` 5.0.0.93) göre yazılır; `CAP_*` sabitleri ve `VideoCapture` davranışı OpenCV 5 kaynağından doğrulanır. |
+| MSMF donanım dönüşümleri | `camera_probe.py` ve `cam_latency.py`'de `--msmf-hw-transforms on/off` bayrağı. `OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS`, `cv2` import edilmeden önce `os.environ` ile ayarlanır. Açık ve kapalı durumda hem açılma süresi hem fps ölçülür. |
+| Kamera ısınması | İlk saniyelerin kareleri (otomatik pozlama oturana kadar) istatistiğe katılmaz. |
+| Işık | Kamera ölçümleri iyi aydınlatmada yapılır; düşük ışık etkisi için loş ışıkta da tekrarlanır. |
+| `cam_latency.py` | Kamera kareleri ayrı thread'de okunur, sayaç çizim döngüsü hızında çizilir. Ölçüm süresince `winmm.timeBeginPeriod(1)`, çıkışta `timeEndPeriod(1)`. Araç çizim döngüsünün gerçek aralığını (ortalama, p95) yazar. Sonuç kamera + yakalama + çizim + ekran gecikmesidir; kamera gecikmesi için üst sınır. `olcumler.md` kamera gecikmesi tablosunda ekran yenileme hızı (Hz) sütunu var. |
+| Exclusive mod | Cihazda exclusive izni kapalıysa `audio_probe.py` hatayı yazar ve devam eder, çökmez. |
+| Loopback yöntemi | Ana yöntem: dahili hoparlör + dahili mikrofon. Kablo (TRRS ayırıcı) yedek yöntem; tık tespiti tutarsız çıkarsa ona geçilir. Amaç karşılaştırma (shared/exclusive, blok 128/256/512); gidiş-dönüş üst sınırı bunun için yeterli. |
+| Ses iyileştirmeleri | Ölçümden önce hoparlörde ve mikrofonda kapatılır. |
+| Tık tespiti | Çapraz korelasyonla. Her tık için güvenilirlik değeri: korelasyon tepesinin gürültüye oranı (dB). |
+| `cam_latency.py` flash modu (2026-10-14) | `--mode counter` / `flash`, varsayılan counter (çapraz kontrol için aynen kalır). Flash: büyük alan siyah ↔ beyaz, rastgele 400–700 ms aralık; değişim zamanı = `imshow` + `waitKey` sonrası `perf_counter`. Kalibrasyonla ROI otomatik bulunur, kontrast yetersizse araç durur. ROI parlaklığı siyah/beyaz seviyelerine göre 0–1'e normalize edilir, 0,5'i geçen ilk karenin varışı ölçülür; yükselen ve düşen kenarlar ayrı. Ek olarak: ROI'nin dikey konumu (rolling shutter) ve sonda yeniden kalibrasyonla seviye kayması raporlanır; ölçüm sırasında canlı önizleme kapalıdır. Ana yöntem flash, counter 3–5 fotoğraflık çapraz kontrol. |
+| Faz 3 kamera uyarı eşiği (öneri) | Benzersiz fps < 25 veya benzersiz aralık p50 > 40 ms ise uyar; Faz 3'te kesinleşir ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6). Backend kararı `cam_latency` ölçümünden sonra; şimdilik eğilim DSHOW. |
+| `audio_probe.py --test inout` (2026-10-19) | Loopback'te çıkış ve giriş modu ayrı (`--out-mode` / `--in-mode`); duplex stream'de `extra_settings=(giriş, çıkış)`. Varsayılan kombinasyonlar (çıkış / giriş): shared / shared, exclusive / shared, shared / exclusive; bloklar 128 ve 256 (512 isteğe bağlı); kombinasyon başına 10 tık. Sonda blok başına exclusive çıkış kazancı = RT(sh, sh) − RT(ex, sh) ve exclusive giriş farkı = RT(sh, ex) − RT(sh, sh). PortAudio karışık modlu stream'i reddederse başka yönteme geçilmez, hata metni Emir'e iletilir. |
+| `cam_latency.py` kurulumu (2026-10-19) | Ana kurulum harici monitör ("Genişlet", pencere monitörde, arka planda tam ekran beyaz pencere); ayna alternatif. `Camera frames` hızı ~30 fps değilse ölçüm geçersiz. |
+
+---
+
+## 2026-10-19 — Faz 0 oturum 3 ve kapanış kararları
+
+Kaynak: Emir'in 2026-10-19 mesajları. Ölçümler ve Faz 0 özeti: [olcumler.md](olcumler.md) Oturum 3 ve "Faz 0 özeti".
+
+| # | Konu | Karar |
+|---|---|---|
+| 9 | Örnekleme hızı | **48000 Hz** kesinleşti: çıkış (Realtek hoparlör, 24 bit 48000 Hz) ve giriş (Intel SST mikrofon dizisi, 16 bit 48000 Hz) cihazlarının Windows varsayılan biçimi. |
+| - | `audio_probe.py --test split` (ayrı stream yöntemi) | Emir'in şartlarıyla onaylandı: (1) zaman, callback girişlerindeki `time.perf_counter()` ve blok içi örnek indekslerinden; PortAudio'nun gecikme tahminleri ve time_info DAC/ADC zamanları hesaba girmez, yalnız yan yana yazılır. (2) Giriş sabit: [18] üzerinde shared InputStream; çıkış [15] üzerinde ayrı OutputStream, shared veya exclusive. (3) Asıl sonuç fark: exclusive çıkış kazancı = RT(out sh) − RT(out ex). (4) Her çıkış modu 3 kez, sıra değişerek (sh, ex, sh, ex, sh, ex); çalıştırma başına ortalama, mod başına ortalama ± çalıştırmalar arası std, fark ± belirsizlik. (5) Ayrı stream (sh) sonucu duplex (sh, sh) ile yan yana; fark yöntemin ofseti. (6) Bloklar 128 ve 256; underflow raporlanır; sentetik testler bilinen gecikme ve callback jitter'ıyla. (7) Kombinasyon açılmazsa başka yönteme geçilmez, hata metni Emir'e iletilir. |
+| - | Duplex (çıkış ex, giriş sh) ölçümü | Duplex yolu, uygulamanın kullanacağı tek başına exclusive çıkış yolunu temsil etmez (2026-10-19 inout: duplex çıkış 34,67 ms, yalnız-çıkış 5,67 ms). Exclusive çıkış kazancı ayrı stream yöntemiyle ölçülür. |
+| - | Kamera backend'i | **DSHOW.** Kopya kare yok; en kötü durum 87 ms'ye karşı MSMF'de 112 ms. |
+| - | Çözünürlük | **640×480** ile başlanır. 720p Faz 2'de MediaPipe yükü ve titremeyle karşılaştırılır (açık). |
+| 6 | Harici kamera | **Kapsam dışı** (donanım alınmayacak). Dahili 30 fps kamerayla devam. |
+| 8 | Blok boyutu | **256.** |
+| 9 | Örnekleme hızı | **48000 Hz** (kesin). |
+| - | WASAPI modu | **Shared.** Exclusive ölçümle reddedildi: 65–70 ms daha yavaş, diğer sesleri de kesiyor. |
+| - | Gecikme hedefi | "30 fps'te < 80 ms" bu kamerayla tutmuyor. Kabul edilebilirlik Faz 3'te çalarak değerlendirilecek. |
+
+Açık kalanlar ve sonraki fazlara notlar: [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6.
