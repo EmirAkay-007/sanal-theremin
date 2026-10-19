@@ -153,6 +153,71 @@ def primary_display_hz() -> int | None:
     return hz if hz > 1 else None  # 0 or 1 means "hardware default", unknown
 
 
+def window_display_hz(title: str) -> tuple[int, str] | None:
+    """Refresh rate and device name of the display the window is on.
+
+    FindWindowW (OpenCV uses the window name as its title) -> MonitorFromWindow
+    -> GetMonitorInfoW (device name) -> EnumDisplaySettingsW (current mode).
+    None outside Windows or when any step fails.
+    """
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class MONITORINFOEXW(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD),
+                    ("szDevice", wintypes.WCHAR * 32)]
+
+    class DEVMODEW(ctypes.Structure):
+        _fields_ = [("dmDeviceName", wintypes.WCHAR * 32), ("dmSpecVersion", wintypes.WORD),
+                    ("dmDriverVersion", wintypes.WORD), ("dmSize", wintypes.WORD),
+                    ("dmDriverExtra", wintypes.WORD), ("dmFields", wintypes.DWORD),
+                    ("dmPositionX", wintypes.LONG), ("dmPositionY", wintypes.LONG),
+                    ("dmDisplayOrientation", wintypes.DWORD), ("dmDisplayFixedOutput", wintypes.DWORD),
+                    ("dmColor", ctypes.c_short), ("dmDuplex", ctypes.c_short),
+                    ("dmYResolution", ctypes.c_short), ("dmTTOption", ctypes.c_short),
+                    ("dmCollate", ctypes.c_short), ("dmFormName", wintypes.WCHAR * 32),
+                    ("dmLogPixels", wintypes.WORD), ("dmBitsPerPel", wintypes.DWORD),
+                    ("dmPelsWidth", wintypes.DWORD), ("dmPelsHeight", wintypes.DWORD),
+                    ("dmDisplayFlags", wintypes.DWORD), ("dmDisplayFrequency", wintypes.DWORD),
+                    ("dmICMMethod", wintypes.DWORD), ("dmICMIntent", wintypes.DWORD),
+                    ("dmMediaType", wintypes.DWORD), ("dmDitherType", wintypes.DWORD),
+                    ("dmReserved1", wintypes.DWORD), ("dmReserved2", wintypes.DWORD),
+                    ("dmPanningWidth", wintypes.DWORD), ("dmPanningHeight", wintypes.DWORD)]
+
+    user32 = ctypes.windll.user32
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.MonitorFromWindow.restype = wintypes.HMONITOR
+    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    hwnd = user32.FindWindowW(None, title)
+    if not hwnd:
+        return None
+    monitor = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+    info = MONITORINFOEXW()
+    info.cbSize = ctypes.sizeof(MONITORINFOEXW)
+    if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        return None
+    mode = DEVMODEW()
+    mode.dmSize = ctypes.sizeof(DEVMODEW)
+    if not user32.EnumDisplaySettingsW(info.szDevice, -1, ctypes.byref(mode)):  # ENUM_CURRENT_SETTINGS
+        return None
+    hz = int(mode.dmDisplayFrequency)
+    return (hz, info.szDevice) if hz > 1 else None
+
+
+def report_window_hz(primary_hz: int | None) -> int | None:
+    """Print the window's display rate; return it, or the primary rate if unknown."""
+    found = window_display_hz(WINDOW)
+    if found is None:
+        print(f"Window display refresh rate: unknown, using the primary display ({primary_hz or 'unknown'} Hz)")
+        return primary_hz
+    hz, device = found
+    print(f"Window display refresh rate: {hz} Hz ({device})")
+    return hz
+
+
 # --- Camera thread ------------------------------------------------------------
 
 class CameraReader(threading.Thread):
@@ -298,7 +363,7 @@ def open_camera(cv2, args):
     return cap
 
 
-def run_counter(cv2, args, reader, timer_status):
+def run_counter(cv2, args, reader, timer_status, display_hz):
     draw_stamps: list[float] = []
     font = cv2.FONT_HERSHEY_SIMPLEX
     cv2.namedWindow(WINDOW, cv2.WINDOW_AUTOSIZE)
@@ -325,7 +390,8 @@ def run_counter(cv2, args, reader, timer_status):
             break
         if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
             break
-    return draw_stamps, t_start
+    window_hz = report_window_hz(display_hz)  # window still open: where the counter was shown
+    return draw_stamps, t_start, window_hz
 
 
 class FlashWindow:
@@ -393,6 +459,7 @@ def run_flash(cv2, args, reader, timer_status, display_hz) -> int:
         win.preview(reader.frame, text="Space: start   q: quit")
         win.show(True)
         if win.last_key == ord(" "):
+            display_hz = report_window_hz(display_hz)  # after the window was moved to its display
             break
         if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
             raise KeyboardInterrupt
@@ -476,7 +543,7 @@ def run_flash(cv2, args, reader, timer_status, display_hz) -> int:
     hw = args.msmf_hw_transforms if args.backend == "msmf" else "-"
     size = f"{args.width}x{args.height} {args.fps:g}"
     print("\nRows for docs/olcumler.md (fill in the note column):")
-    for name, st, n_all in (("yükselen", rising, n_rise), ("düşen", falling, n_fall)):
+    for name, st, n_all in (("rising", rising, n_rise), ("falling", falling, n_fall)):
         print(f"| {args.backend.upper()} | {hw} | {size} | {display_hz or ''} | {name} | {st['n']}/{n_all} | "
               f"{st['mean_ms']:.1f} | {st['p50_ms']:.1f} | {st['min_ms']:.1f} | {st['max_ms']:.1f} | "
               f"{st['std_ms']:.1f} | {roi_rows} | {drift[0]:+.1f} / {drift[1]:+.1f} | {timer_status} | |")
@@ -521,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
     with timer_resolution_1ms() as timer_status:
         try:
             if args.mode == "counter":
-                draw_stamps, t_start = run_counter(cv2, args, reader, timer_status)
+                draw_stamps, t_start, window_hz = run_counter(cv2, args, reader, timer_status, display_hz)
             else:
                 rc = run_flash(cv2, args, reader, timer_status, display_hz)
         except RoiError as exc:
@@ -537,7 +604,7 @@ def main(argv: list[str] | None = None) -> int:
             cv2.destroyAllWindows()
 
     if args.mode == "counter":
-        _print_common_stats(draw_stamps, reader, t_start + args.warmup, display_hz,
+        _print_common_stats(draw_stamps, reader, t_start + args.warmup, window_hz,
                             "counter update interval")
     return rc
 
