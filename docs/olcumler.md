@@ -15,6 +15,7 @@ Her ölçüm oturumu için bir satır. Ölçümler prizde ve hep aynı güç mod
 |---|---|---|---|---|---|
 | 2026-10-14 ~23:00 | evet | En iyi performans | - | - | Kamera oturumu 1 (`camera_probe.py`, çalıştırma 1–11); ışık ve telafi ayarı her satırda. Ham çıktı: `data\faz0\kamera.txt` (Emir'in makinesinde, git'e girmez). |
 | 2026-10-14 (oturum 1'den sonra) | evet | En iyi performans | - | - | Kamera oturumu 2 (`camera_probe.py` kopya kare sayacıyla, çalıştırma 12–16); telafi kapalı, oda + masa lambası. Ham çıktı: `data\faz0\kamera2.txt`. |
+| 2026-10-19 | evet | En iyi performans | kapalı (hoparlör + mikrofon; mikrofonda Voice Clarity dahil) | hoparlör + mikrofon | Oturum 3: kamera yeniden kontrolü, sahne parlaklığı testi, `cam_latency.py` (flash + counter), ses (`audio_probe.py`, 6 kombinasyon). Telafi 5 gün sonra hâlâ kapalıydı. Harici monitör 180 Hz, "Genişlet" modu; laptop kamerası monitöre bakıyor, mesafe 45–50 cm; ayna ve `--mirror` yok. Ses seviyesi ~50; şarj sırasında fan sesi vardı. Ham çıktı: `data\faz0\gecikme.txt`, `data\faz0\ses.txt`. |
 
 ### Sistem
 
@@ -23,12 +24,13 @@ Her ölçüm oturumu için bir satır. Ölçümler prizde ve hep aynı güç mod
 | Python (`py -0p`) | 3.12.10 (.venv) |
 | `requirements-windows.lock` commit'i | |
 | Kamera adı (`Get-PnpDevice` / ffmpeg) | Integrated Webcam (USB vid_0c45 pid_6d1a). IR kamera yok. |
-| Ses çıkış cihazı (WASAPI) | |
-| Çıkış cihazının varsayılan biçimi (bit, Hz) | |
-| Ses giriş cihazı (WASAPI, loopback) | |
-| Giriş cihazının varsayılan biçimi (bit, Hz) | |
-| Exclusive izni (çıkış / giriş) | |
-| Ekran ve yenileme hızı (Hz) | |
+| Ses çıkış cihazı (WASAPI) | [15] Hoparlörler (2- Realtek(R) Audio) |
+| Çıkış cihazının varsayılan biçimi (bit, Hz) | 24 bit, 48000 Hz |
+| Ses giriş cihazı (WASAPI, loopback) | [18] Mikrofon Dizisi (2- Dijital Mikrofonlar için Intel® Smart Sound Teknolojisi) |
+| Giriş cihazının varsayılan biçimi (bit, Hz) | 2 kanal, 16 bit, 48000 Hz |
+| Exclusive izni (çıkış / giriş) | açık / açık |
+| Diğer WASAPI cihazları | Steam Streaming sanal cihazları [14], [16], [17] (mikrofonu 44100 Hz). Ölçümde kullanılmadı; cihazlar `--output-device 15 --input-device 18` ile seçildi. Numaralar oturum 3'teki `--list` çıktısından. |
+| Ekran ve yenileme hızı (Hz) | Laptop paneli 165 Hz (birincil ekran). Harici monitör 180 Hz ("Genişlet"); oturum 3 gecikme ölçümleri bu monitörde. |
 
 ### Kamera: desteklenen modlar (ffmpeg `-list_options`)
 
@@ -92,35 +94,107 @@ Oturum 2'de kopya kare sayacı 300 karenin içindeki sayıdır. Benzersiz aralı
 
 Backend seçimi henüz yok; cam-to-screen gecikmesi (`cam_latency.py`) ölçüldükten sonra.
 
+#### Oturum 3: yeniden kontrol ve sahne parlaklığı (2026-10-19)
+
+`camera_probe.py --backend dshow`, telafi kapalı, kamera harici monitöre bakıyor. Rakamlar Emir'in özetinden; tam satırlar paylaşılmadığı için diğer sütunlar yok.
+
+| Çalıştırma | Kameranın gördüğü sahne | Ölçülen fps | p50 (ms) | Kopya kare | Not |
+|---|---|---|---|---|---|
+| Yeniden kontrol | | 29.90 | | 0 | telafi 5 gün sonra hâlâ kapalı |
+| Koyu sahne (2 kez) | monitörde koyu duvar kâğıdı | 19.96 | 48 | | iki çalıştırma aynı sonucu verdi |
+| Aydınlık sahne | aynı yerleşim, monitörde tam ekran beyaz Not Defteri | 29.95 | 32 | | |
+
+### Kamera — sahne parlaklığı bulgusu (Oturum 3, 2026-10-19, Emir)
+
+- Kamera koyu duvar kâğıtlı monitöre bakarken (telafi kapalı) DSHOW iki kez 19,96 fps verdi (p50 48 ms). Aynı yerleşimde monitörde tam ekran beyaz Not Defteri açıkken 29,95 fps (p50 32 ms).
+- Yani fps'i odanın ışığı değil, kameranın gördüğü sahnenin parlaklığı belirliyor. Telafi kapalı olsa da koyu sahnede kamera pozlamayı uzatıyor. Değerler basamaklı (30 / 20 / 15 fps); hipotez: 50 Hz titreme önleme, pozlamayı 10 ms katlarında seçiyor.
+- Faz 2/3 açık konusu (karar değil): uygulama pozlamayı kendisi sabitlesin mi? [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6.
+
 ### Kamera: cam-to-screen gecikmesi — flash modu (`tools/cam_latency.py --mode flash`)
 
-Ana ölçüm. Gecikme = ROI parlaklığı 0,5'i geçen ilk karenin varışı − ekrandaki değişim zamanı; kamera + yakalama + çizim + ekran gecikmesini birlikte içerir, kamera gecikmesi için üst sınırdır. Satırları araç yazdırır (her çalıştırma için yükselen ve düşen kenar). ROI dikey: ROI'nin kare yüksekliğindeki üst–alt konumu (%); rolling shutter yüzünden karşılaştırmalar aynı konumla geçerli. Seviye kayması: ölçüm sonundaki yeniden kalibrasyonda siyah / beyaz seviyelerinin başlangıca göre kayması (kontrastın %'si). Yöntem: [faz0.md](faz0.md) 3.4.1.
+Ana ölçüm. Gecikme = ROI parlaklığı 0,5'i geçen ilk karenin varışı − ekrandaki değişim zamanı; kamera + yakalama + çizim + ekran gecikmesini birlikte içerir, kamera gecikmesi için üst sınırdır. Satırları araç yazdırır (her çalıştırma için yükselen ve düşen kenar; araç artık `rising` / `falling` yazar). ROI dikey: ROI'nin kare yüksekliğindeki üst–alt konumu (%); rolling shutter yüzünden karşılaştırmalar aynı konumla geçerli. Seviye kayması: ölçüm sonundaki yeniden kalibrasyonda siyah / beyaz seviyelerinin başlangıca göre kayması (kontrastın %'si). Yöntem: [faz0.md](faz0.md) 3.4.1. "#" sütunu `gecikme.txt`'deki çalıştırma sırası.
 
-| Backend | HW dönüşümleri | Çözünürlük / fps | Ekran Hz | Kenar | n (geçerli / değişim) | Ortalama (ms) | p50 (ms) | Min (ms) | Maks (ms) | Std (ms) | ROI dikey (%) | Seviye kayması siyah / beyaz (%) | timeBeginPeriod | Not |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | | | | | | |
+Oturum 3 (2026-10-19): kamera harici 180 Hz monitöre bakıyor, ayna yok. O sürümde araç birincil ekranın (laptop paneli) 165 Hz değerini yazıyordu; ölçüm penceresi 180 Hz monitördeydi, tabloda 180 yazıldı. Aracın "Display frame time: 6.06 ms" satırı da 165 Hz'e göre; 180 Hz'te kare süresi 5,56 ms. Çizim döngüsü p95'i (2,10–2,12 ms) ikisinin de altında.
+
+| # | Backend | HW dönüşümleri | Çözünürlük / fps | Ekran Hz | Kenar | n (geçerli / değişim) | Ortalama (ms) | p50 (ms) | Min (ms) | Maks (ms) | Std (ms) | ROI dikey (%) | Seviye kayması siyah / beyaz (%) | timeBeginPeriod | Not |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | DSHOW | - | 640x480 30 | 180 | yükselen | 20/20 | 76.9 | 77.8 | 46.9 | 100.5 | 14.5 | 30-65 | -1.4 / -0.4 | OK | **GEÇERSİZ:** kamera 20,34 fps (koyu sahne) |
+| 1 | DSHOW | - | 640x480 30 | 180 | düşen | 20/20 | 107.4 | 106.1 | 79.6 | 140.2 | 15.6 | 30-65 | -1.4 / -0.4 | OK | **GEÇERSİZ** |
+| 2 | DSHOW | - | 640x480 30 | 180 | yükselen | 20/20 | 70.4 | 70.7 | 44.4 | 85.5 | 10.6 | 32-68 | -1.0 / -7.8 | OK | kamera 29,93 fps; monitörde beyaz arka plan |
+| 2 | DSHOW | - | 640x480 30 | 180 | düşen | 20/20 | 68.3 | 67.5 | 54.8 | 87.1 | 9.7 | 32-68 | -1.0 / -7.8 | OK | |
+| 3 | MSMF | off | 640x480 30 | 180 | yükselen | 20/20 | 72.7 | 69.0 | 48.3 | 111.8 | 14.9 | 32-68 | -0.9 / -6.7 | OK | kamera 30,03 fps; kare aralığı p95 63,4, maks 81,5 ms |
+| 3 | MSMF | off | 640x480 30 | 180 | düşen | 20/20 | 73.7 | 74.0 | 54.8 | 111.7 | 12.7 | 32-68 | -0.9 / -6.7 | OK | |
+| 4 | DSHOW | - | 1280x720 30 | 180 | yükselen | 20/20 | 74.3 | 74.2 | 55.5 | 87.9 | 9.7 | 31-72 | -1.4 / -10.9 | OK | kamera 29,44 fps; beyaz kayması %10'u geçti (araç uyarısı) |
+| 4 | DSHOW | - | 1280x720 30 | 180 | düşen | 20/20 | 68.8 | 63.2 | 53.3 | 90.9 | 11.8 | 31-72 | -1.4 / -10.9 | OK | |
 
 ### Kamera: cam-to-screen gecikmesi — counter modu (`tools/cam_latency.py` + telefon fotoğrafı)
 
 Flash modu için çapraz kontrol (3–5 fotoğraf). Gecikme = canlı sayaç − kamera karesindeki sayaç. Çizim döngüsü sütunları aracın çıkışta yazdığı "Draw loop" satırından.
 
-| Backend | Çözünürlük / fps | Ekran Hz | Örnek sayısı | Ortalama (ms) | Min (ms) | Maks (ms) | Çizim döngüsü ort. (ms) | Çizim döngüsü p95 (ms) |
-|---|---|---|---|---|---|---|---|---|
-| DSHOW | | | | | | | | |
-| MSMF | | | | | | | | |
+| # | Backend | Çözünürlük / fps | Ekran Hz | Örnek sayısı | Ortalama (ms) | Min (ms) | Maks (ms) | Çizim döngüsü ort. (ms) | Çizim döngüsü p95 (ms) | Not |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 5 | DSHOW | 640x480 30 | 180 | 10 (5 fotoğraf × 2 tur) | 67.0 | 56 | 88 | 3.42 | 3.97 | Kamera 26,90 fps (ortalama aralık 37,2 ms); çizim döngüsünde bir kez 1308 ms takılma (maks 1308,19 ms). faz0.md 3.4'teki "~30 fps değilse geçersiz" kuralına göre sınırda. |
+| | MSMF | | | | | | | | | |
+
+Çalıştırma 5'in değerleri (Emir, telefon fotoğrafı). Her fotoğrafta iç içe ikinci bir sayaç da göründüğü için iki tur çıktı. Son hane bulanık; iki değerin ortası alındı (±3–4 ms).
+- 1. tur (canlı − kameradaki): 72, 88, 62, 60, 78 ms (ortalama 72,0)
+- 2. tur (kameradaki − iç içe): 66, 64, 56, 62, 62 ms (ortalama 62,0)
+
+### Kamera — gecikme bulguları (Oturum 3, 2026-10-19, Emir)
+
+1. Çalıştırma 1 (DSHOW 640×480 flash) geçersiz: kamera 20,34 fps'te çalıştı (koyu sahne). Yükselen 76,9 / düşen 107,4 ms; bu asimetri 30 fps'te kayboldu.
+2. Çalıştırma 2 (DSHOW 640×480, beyaz arka plan): kamera 29,93 fps; yükselen 70,4 (p50 70,7, maks 85,5) / düşen 68,3 (p50 67,5, maks 87,1), ortalama 69,4 ms; kayma −1,0 / −7,8.
+3. Çalıştırma 3 (MSMF HW off 640×480): 30,03 fps; yükselen 72,7 (maks 111,8) / düşen 73,7 (maks 111,7), ortalama 73,2 ms; kamera aralığı p95 63, maks 81 ms.
+4. Çalıştırma 4 (DSHOW 1280×720): 29,44 fps; yükselen 74,3 / düşen 68,8; beyaz kayması −10,9 (uyarı). Kayma iki kenarı ters yönde kaydırdığı için ortalama (71,6 ms) kullanılabilir.
+5. Çalıştırma 5 (counter, telefon fotoğrafı): 10 ölçümün ortalaması ≈ 67 ms. Flash yöntemiyle (69,4 ms) uyuşuyor; flash modu doğrulandı.
+
+Özet: kamera + ekran ≈ 69 ms (DSHOW 640×480, 180 Hz monitör). DSHOW ile MSMF ortalamada yakın (69 / 73 ms), ama MSMF'nin en kötü durumu ~25 ms daha uzun (112 / 87 ms); bu kopya kare bulgusuyla uyumlu. 720p'nin gecikme maliyeti ~2 ms, belirsizlik içinde. Backend kararı Faz 0 özetinde verilecek; eğilim DSHOW.
 
 ### Ses: WASAPI (`tools/audio_probe.py`)
 
 Satırları araç yazdırır. `stream.latency` yalnız çıkış stream'inin bildirdiği gecikme. Loopback: çapraz korelasyonla bulunan gidiş-dönüş (çıkış + giriş) gecikmesi, güvenilir tıkların ortalaması (min–maks); çıkış gecikmesi için üst sınır. Güvenilirlik: güvenilir tık sayısı / toplam ve en düşük tepe/gürültü oranı (18 dB altı güvenilmez sayılır). Loopback yöntemi "Ölçüm koşulları" tablosunda.
 
+Oturum 3 (2026-10-19): çıkış [15] Realtek hoparlör, giriş [18] Intel SST mikrofon dizisi, ses seviyesi ~50, fan sesi var. "Not" sütunundaki "duplex" değerleri loopback stream'inin bildirdiği giriş / çıkış gecikmesi (`ses.txt`'deki `[loopback]` satırı). Loopback'te underflow ve overflow her satırda 0.
+
 | Mod | Örnekleme hızı | Blok | `stream.latency` (ms) | Underflow / süre | Loopback gidiş-dönüş (ms) | Güvenilirlik | Not |
 |---|---|---|---|---|---|---|---|
-| shared | | 128 | | | | | |
-| shared | | 256 | | | | | |
-| shared | | 512 | | | | | |
-| exclusive | | 128 | | | | | |
-| exclusive | | 256 | | | | | |
-| exclusive | | 512 | | | | | |
+| shared | 48000 | 128 | 22.00 | 0 / 10 s | 52.29 (52.29-52.29) | 10/10, min 38.6 dB | duplex 22,00 / 24,67 ms |
+| shared | 48000 | 256 | 22.00 | 0 / 10 s | 58.18 (58.17-58.19) | 10/10, min 38.4 dB | duplex 22,00 / 27,33 ms |
+| shared | 48000 | 512 | 22.00 | 0 / 10 s | 61.29 (61.29-61.29) | 10/10, min 38.4 dB | duplex 22,00 / 32,67 ms |
+| exclusive | 48000 | 128 | 5.67 | 0 / 10 s | 130.00 (129.00-130.98) | 10/10, min 38.4 dB | duplex 21,33 / 24,00 ms; 6. tıktan itibaren +1,96 ms sıçrama |
+| exclusive | 48000 | 256 | 8.33 | 0 / 10 s | 134.04 (132.67-134.62) | 10/10, min 38.3 dB | duplex 21,33 / 26,67 ms; 4. tıktan itibaren +1,95 ms sıçrama |
+| exclusive | 48000 | 512 | 13.67 | 0 / 10 s | 140.18 (138.42-140.38) | 10/10, min 38.2 dB | duplex 21,33 / 32,00 ms; 2. tıktan itibaren +1,96 ms sıçrama |
+
+### Ses — bulgular (Oturum 3, 2026-10-19, Emir)
+
+- Shared: bildirilen giriş+çıkış (46,7 / 49,3 / 54,7 ms) ile ölçülen gidiş-dönüş (52,3 / 58,2 / 61,3 ms) arasında 5,6 / 8,9 / 6,6 ms fark var (hava + dönüştürücüler). Tutarlı. Yalnız-çıkış testinde `stream.latency` her blokta 22,0 ms.
+- Exclusive: yalnız-çıkış `stream.latency` 5,7 / 8,3 / 13,7 ms, ama duplex gidiş-dönüş 130 / 134 / 140 ms (shared'dan 76–79 ms yavaş). Ayrıca tıklar test ortasında ~2 ms sıçradı (iki ayrı cihazın saat hizalaması). Hipotez: ek gecikme giriş tarafından geliyor (Intel SST exclusive yolu ya da PortAudio'nun iki exclusive cihazı eşzamanlamak için eklediği tampon).
+- Underflow hiçbir kombinasyonda yok (callback yalnız sessizlik üretiyordu).
+- Uygulama mikrofon kullanmıyor; bize yalnızca **çıkış** gecikmesi lazım. Gidiş-dönüş, mikrofonun gecikmesini de içerdiği için exclusive çıkışın avantajını gizliyor olabilir. Sonraki ölçüm: giriş ve çıkış modu ayrı (aşağıdaki tablo, [faz0.md](faz0.md) 4.5).
+- Şarj sırasında fan sesi vardı. Etkisi yok: tüm tıklarda peak/noise 38–39 dB, std 0–1 ms.
+- Örnekleme hızı 48000 Hz olarak kesinleşti (karar 9, [kararlar.md](kararlar.md)).
+
+Ham veride (Claude, 2026-10-19; yorum değil): exclusive duplex stream'i giriş için 21,33 ms (1024 kare), çıkış için 21,33 ms + blok bildiriyor; aynı blokların yalnız-çıkış exclusive stream'i 5,67 / 8,33 / 13,67 ms. Shared duplex'te çıkış = giriş + blok = yalnız-çıkış (22,00) + blok. Yani exclusive'de duplex stream'in çıkış tamponu yalnız-çıkış stream'ininkiyle aynı değil (fark bir bloktan çok büyük); `--test inout` iki değeri ve farklarını yan yana yazar.
+
+### Ses: giriş ve çıkış modu ayrı (`tools/audio_probe.py --test inout`)
+
+Satırları araç yazdırır. Gidiş-dönüş: güvenilir tıkların ortalaması (min–maks). "Duplex bildirilen": loopback stream'inin `stream.latency` değeri (giriş / çıkış). "Yalnız-çıkış": aynı çıkış modu ve blokta ayrı açılan çıkış stream'inin `stream.latency` değeri; duplex'in bildirdiği çıkış bundan bir bloktan fazla farklıysa duplex stream yalnız-çıkış yolunu kullanmıyor demektir ([faz0.md](faz0.md) 4.5).
+
+| Çıkış modu | Giriş modu | Örnekleme hızı | Blok | Gidiş-dönüş (ms) | Duplex bildirilen giriş / çıkış (ms) | Yalnız-çıkış `stream.latency` (ms) | Güvenilirlik | Not |
+|---|---|---|---|---|---|---|---|---|
+| shared | shared | | 128 | | | | | |
+| exclusive | shared | | 128 | | | | | |
+| shared | exclusive | | 128 | | | | | |
+| shared | shared | | 256 | | | | | |
+| exclusive | shared | | 256 | | | | | |
+| shared | exclusive | | 256 | | | | | |
+
+Farklar (ms; ± iki çalıştırmanın std'lerinin karesel toplamı). Exclusive çıkış kazancı = RT(çıkış sh, giriş sh) − RT(çıkış ex, giriş sh): pozitifse exclusive çıkış daha hızlı. Exclusive giriş farkı = RT(çıkış sh, giriş ex) − RT(çıkış sh, giriş sh): pozitifse exclusive giriş daha yavaş.
+
+| Blok | Exclusive çıkış kazancı (ms) | Exclusive giriş farkı (ms) | Not |
+|---|---|---|---|
+| 128 | | | |
+| 256 | | | |
 
 ### LatencyMon (çıtırtı görülürse)
 
@@ -132,7 +206,7 @@ Satırları araç yazdırır. `stream.latency` yalnız çıkış stream'inin bil
 
 - **Ne ölçüldü:**
 - **Sonuç:**
-- **Kesinleşen değerler:** blok boyutu = , örnekleme hızı = , WASAPI modu = , kamera backend'i =
+- **Kesinleşen değerler:** blok boyutu = , örnekleme hızı = 48000 Hz (karar 9, 2026-10-19), WASAPI modu = , kamera backend'i =
 - **Sıradaki adım:**
 
 ---

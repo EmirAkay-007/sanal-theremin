@@ -8,8 +8,8 @@ Araçlar `tools/` altında, her biri tek dosya ve `--help` ile tüm seçenekleri
 | Araç | Ölçtüğü |
 |---|---|
 | `tools/camera_probe.py` | İstenen/gerçekleşen format, çözünürlük, fps, BUFFERSIZE; açılma süresi; gerçek fps ve kare aralığı (ort., p95) |
-| `tools/cam_latency.py` | Ekranda ms sayacı + kamera karesi (telefon fotoğrafıyla cam-to-screen gecikmesi); çizim döngüsü aralığı |
-| `tools/audio_probe.py` | WASAPI shared/exclusive × blok 128/256/512: `stream.latency`, underflow, loopback tık gidiş-dönüşü |
+| `tools/cam_latency.py` | Cam-to-screen gecikmesi: flash modu (otomatik, ana yöntem) ve ekranda ms sayacı + telefon fotoğrafı (çapraz kontrol); çizim döngüsü aralığı, pencerenin bulunduğu ekranın Hz'i |
+| `tools/audio_probe.py` | WASAPI shared/exclusive × blok 128/256/512: `stream.latency`, underflow, loopback tık gidiş-dönüşü; `--test inout`: giriş ve çıkış modu ayrı, mod farkları |
 
 Örnek çıktılardaki `…` yerleri senin ölçümünle dolacak; buradaki örnekler yalnızca çıktının biçimini gösterir, rakam değildir.
 
@@ -18,7 +18,7 @@ Araçlar `tools/` altında, her biri tek dosya ve `--help` ile tüm seçenekleri
 ## 1. Ölçüm koşulları (her oturumda)
 
 - **Prizde ve hep aynı güç modunda** (Ayarlar → Sistem → Güç ve pil → Güç modu: "En iyi performans"). Neden: i7-13650HX'te güç tasarrufu iş parçacıklarını E-çekirdeklere iter ve saati düşürür; kamera fps'i de ses callback süresi de değişir, ölçümler karşılaştırılamaz olur.
-- **İyi aydınlatma** (kamera ölçümleri). Neden: kamera loş ışıkta pozlamayı uzatır ve fps'i kendiliğinden düşürür. Bu etkiyi görmek için kamera sondası bir kez de loş ışıkta çalıştırılır; tabloda "Işık" sütunu var.
+- **İyi aydınlatma** (kamera ölçümleri). Neden: kamera loş ışıkta pozlamayı uzatır ve fps'i kendiliğinden düşürür. Bu etkiyi görmek için kamera sondası bir kez de loş ışıkta çalıştırılır; tabloda "Işık" sütunu var. Belirleyici olan **kameranın gördüğü sahnenin** parlaklığı: düşük ışık telafisi kapalıyken bile kamera koyu bir ekrana bakınca 20 fps'e indi, aynı yerde beyaz ekranla 30 fps verdi ([olcumler.md](olcumler.md) Oturum 3).
 - **Bluetooth kulaklık yok.** Dahili hoparlör veya kablolu kulaklık.
 - Arka planda video görüşmesi, tarayıcıda video, oyun gibi kamera veya ses kullanan uygulama kapalı.
 - Oturumu [olcumler.md](olcumler.md) "Ölçüm koşulları" tablosuna bir satır olarak yaz.
@@ -205,15 +205,35 @@ Aracın iki modu var. Ölçümü **flash modu** yapar (otomatik); **counter modu
 
 Ölçümden önce 3.3'teki adımla düşük ışık telafisinin kapalı olduğundan emin ol; kayıt için 1.1'deki `Tee-Object` kalıbını kullan (ör. `data\faz0\gecikme.txt`).
 
+**Geçerlilik kuralı:** Araç sonda `Camera frames` satırında kameranın gerçek hızını yazar (`rate … fps`). Bu ~30 fps değilse ölçüm **geçersizdir**: kamera pozlamayı uzatmış, gecikme de kare aralığı da büyümüştür (oturum 3, çalıştırma 1: 20,34 fps'te düşen kenar 107 ms, 30 fps'te 68 ms). Sahneyi aydınlat (aşağıda: arka planda beyaz pencere) ve tekrarla.
+
 #### 3.4.1 Ana ölçüm: flash modu
 
-**Ayna kurulumu:** Harici ekran yoksa laptop kamerasının karşısına, ekranın ~15–25 cm önüne bir ayna koy; ayna kameraya bakacak açıda dursun, öyle ki kamera aynada ekranı görsün. Rakam okumak gerekmez: önizlemede beyaz karenin görünmesi yeterli.
+İki kurulum var; ana yöntem harici monitör, ayna alternatif. İkisinde de rakam okumak gerekmez: önizlemede beyaz karenin görünmesi yeterli.
+
+**Kurulum A (ana): harici monitör.** Laptop kamerası, ölçüm penceresinin açık olduğu harici monitöre bakar (oturum 3'te 45–50 cm).
+
+1. **Win+P → Genişlet.** Neden: "Çoğalt" modunda iki ekran aynı görüntüyü gösterir ve Windows ikisini tek yenileme hızında sürer; "Genişlet" modunda pencere yalnız monitörde ve monitörün kendi hızında çizilir.
+2. Monitörü laptop kamerasının karşısına koy.
+3. Monitörde arka plana **tam ekran beyaz bir pencere** aç (ör. Not Defteri, ekranı kaplayacak kadar büyütülmüş). Neden: kameranın gördüğü sahne koyu olunca kamera pozlamayı uzatıp 20 fps'e iner (3.4'teki geçerlilik kuralı).
+4. Aracı başlat:
+   ```powershell
+   python -u tools\cam_latency.py --backend dshow --mode flash
+   ```
+   `--mirror` verme: kamera ekranı doğrudan görüyor.
+5. Pencere birincil ekranda (laptop) açılır. **Win+Shift+→** ile monitöre taşı.
+6. Önizlemede beyaz karenin göründüğünü kontrol et. Kare önizlemenin tamamını kaplamasın (aşağıdaki pozlama notu).
+7. **Space'e basmadan önce pencereye bir kez tıkla.** Neden: tuşu OpenCV penceresi alır; klavye odağı arkadaki beyaz pencerede kalırsa Space oraya gider.
+
+**Kurulum B (alternatif): ayna.** Harici monitör yoksa laptop kamerasının karşısına, ekranın ~15–25 cm önüne bir ayna koy; ayna kameraya bakacak açıda dursun, öyle ki kamera aynada ekranı görsün.
 
 ```powershell
 python -u tools\cam_latency.py --backend dshow --mode flash --mirror
 ```
 
-1. **Kurulum:** Pencerenin solunda büyük beyaz bir kare, sağında kameranın canlı önizlemesi var. Aynayı, beyaz kare önizlemede belirgin görünene kadar ayarla. Kare önizlemenin tamamını kaplamasın (aşağıdaki pozlama notu). Hazır olunca **Space**.
+Ölçüm adımları (iki kurulumda aynı):
+
+1. **Kurulum:** Pencerenin solunda büyük beyaz bir kare, sağında kameranın canlı önizlemesi var. Kamerayı (veya aynayı), beyaz kare önizlemede belirgin görünene kadar ayarla. Hazır olunca **Space**. Araç bu anda pencerenin bulunduğu ekranın yenileme hızını yazar (`Window display refresh rate`).
 2. **Kalibrasyon (~3 s):** Kare siyah → beyaz → siyah olur. Araç kamera karelerinin fark haritasından beyaza dönen bölgeyi (ROI) bulur ve siyah/beyaz parlaklık seviyelerini ölçer. Önizleme bu sırada kapanır: canlı önizleme de kameranın görüş alanında olduğundan bir gecikme sonra kendisi de yanıp söner ve ölçümü bozardı. Bulunan ROI sağ panelde **durağan bir görüntü üzerinde kırmızı çerçeveyle** gösterilir.
 3. **Ölçüm:** Kare 40 kez (`--flashes`) siyah ↔ beyaz değişir; iki değişim arası rastgele 400–700 ms. Rastgelelik, değişimlerin 30 fps kameranın kare zamanlarına faz kilitlenmesini önler.
 4. **Yeniden kalibrasyon (~2 s):** siyah → beyaz; seviyelerin ölçüm boyunca ne kadar kaydığı raporlanır.
@@ -235,7 +255,8 @@ Toplam ~30 s sürer; pencere önde ve görünür kalmalı.
 OpenCV 5.0.0, backend DSHOW, 640x480 @ 30.00 fps (read back)
 Primary display refresh rate: … Hz
 Timer resolution: timeBeginPeriod(1) -> OK
-Setup: aim the mirror until the white square is visible in the preview, then press Space.
+Setup: make the white square visible in the preview (external monitor or mirror), then press Space.
+Window display refresh rate: … Hz (\\.\DISPLAY…)
 ROI: … % of the frame, bbox x=… y=… w=… h=… px, rows …-… % of the frame height; levels black …, white … (contrast …)
 
 Flash latency (frame arrival - change time)
@@ -249,26 +270,28 @@ Camera frames (arrival interval in the reader thread)
   intervals …, rate … fps, mean … ms, p95 … ms, max … ms, failed reads 0
 ...
 Rows for docs/olcumler.md (fill in the note column):
-| DSHOW | - | 640x480 30 | … | yükselen | …/20 | … | … | … | … | … | …-… | … / … | OK | |
-| DSHOW | - | 640x480 30 | … | düşen | …/20 | … | … | … | … | … | …-… | … / … | OK | |
+| DSHOW | - | 640x480 30 | … | rising | …/20 | … | … | … | … | … | …-… | … / … | OK | |
+| DSHOW | - | 640x480 30 | … | falling | …/20 | … | … | … | … | … | …-… | … / … | OK | |
 ```
-İki satırı olcumler.md'deki "Kamera: cam-to-screen gecikmesi — flash modu" tablosuna yapıştır.
+İki satırı olcumler.md'deki "Kamera: cam-to-screen gecikmesi — flash modu" tablosuna yapıştır ("#" sütununu ekle). Satırlardaki "Ekran Hz", pencerenin bulunduğu ekranın hızıdır. Önce `Camera frames … rate` satırına bak: ~30 fps değilse satırları yapıştırma, "GEÇERSİZ" diye not et.
 
 "waitKey interval" değişim zamanlarının çözünürlüğüdür: `timeBeginPeriod(1)` tuttuysa ortalaması ~1–2 ms olmalı; ~16 ms ise tutmamıştır, "Not" sütununa yaz.
 
 **Sorun varsa:**
-- `ERROR: no region got brighter by 20 gray levels …`: kamera aynada beyaz kareyi görmüyor veya çok küçük görüyor. Aynayı ayarla, oda ışığını biraz azalt (kontrast artar). `--min-contrast` eşiği düşürür ama önce aynayı düzelt.
-- `ERROR: bright region too small …`: kare kamerada çok küçük; aynayı yaklaştır.
+- `ERROR: no region got brighter by 20 gray levels …`: kamera beyaz kareyi görmüyor veya çok küçük görüyor. Kamerayı veya aynayı ayarla, oda ışığını biraz azalt (kontrast artar). `--min-contrast` eşiği düşürür ama önce kurulumu düzelt.
+- `ERROR: bright region too small …`: kare kamerada çok küçük; monitörü veya aynayı yaklaştır.
+- `Camera frames … rate` ~20 veya ~15 fps: sahne koyu; arkadaki beyaz pencereyi kontrol et (Kurulum A, adım 3).
 - Çok sayıda "no crossing" veya std bir kare süresinden çok büyük: ROI yanlış bölgeye oturmuş olabilir (kırmızı çerçeveye bak) veya pozlama oynuyor (seviye kayması satırı).
 - Aradığın kamera değilse `--device`, backend için `--backend msmf --msmf-hw-transforms off`, çözünürlük için `--width 1280 --height 720`.
 
 #### 3.4.2 Çapraz kontrol: counter modu
 
 ```powershell
-python -u tools\cam_latency.py --backend dshow --mirror
+python -u tools\cam_latency.py --backend dshow             # harici monitör
+python -u tools\cam_latency.py --backend dshow --mirror    # ayna
 ```
 
-Pencerenin solunda büyük bir ms sayacı, sağında kameradan gelen canlı kare var (`--mirror` kareyi yatay çevirir, aynadaki sayaç düz okunur). **Telefonla ekranın fotoğrafını çek:** fotoğrafta iki sayı görünür.
+Pencerenin solunda büyük bir ms sayacı, sağında kameradan gelen canlı kare var (`--mirror` kareyi yatay çevirir, aynadaki sayaç düz okunur). Harici monitörde kurulum 3.4.1'deki A ile aynı (Genişlet, beyaz arka plan, Win+Shift+→). Geçerlilik kuralı burada da geçerli: çıkıştaki `Camera frames … rate` ~30 fps olmalı. **Telefonla ekranın fotoğrafını çek:** fotoğrafta iki sayı görünür.
 
 `gecikme = canlı sayaç (sol) − kamera karesindeki sayaç (sağ)`
 
@@ -280,7 +303,7 @@ Pencerenin solunda büyük bir ms sayacı, sağında kameradan gelen canlı kare
 
 **Neden `timeBeginPeriod(1)`:** Windows'un varsayılan zamanlayıcı çözünürlüğü ~15,6 ms; `cv2.waitKey(1)` bu yüzden ~16 ms bekleyebilir: counter modunda sayaç kabalaşır, flash modunda değişim zamanları kabalaşır. Araç çalıştığı sürece `winmm.timeBeginPeriod(1)` ister, çıkışta `timeEndPeriod(1)` ile geri verir. Windows 11, penceresi simge durumundaki veya görünmeyen süreçlerin bu isteğini yok sayabilir; ölçüm boyunca pencere önde ve görünür olmalı.
 
-**Ekran Hz:** Araç birincil ekranın yenileme hızını yazar. "unknown" derse: Ayarlar → Sistem → Ekran → Gelişmiş ekran → "Yenileme hızı seçin".
+**Ekran Hz:** Araç açılışta birincil ekranın hızını (`Primary display refresh rate`), sonra pencerenin bulunduğu ekranın hızını (`Window display refresh rate`) yazar: flash modunda Space'e basıldığında, counter modunda çıkışta. İstatistikler ve tablo satırları ikincisini kullanır; "Genişlet" modunda birincil ekran (laptop paneli, 165 Hz) ile monitör (180 Hz) farklıdır. "unknown" derse: Ayarlar → Sistem → Ekran → (ekranı seç) → Gelişmiş ekran → "Yenileme hızı seçin".
 
 ---
 
@@ -296,6 +319,8 @@ python tools\audio_probe.py --list
 **Neden:** PortAudio aynı fiziksel cihazı her host API'de (MME, Windows DirectSound, Windows WASAPI, Windows WDM-KS) ayrı numarayla gösterir. Hedefimiz WASAPI. `--list` yalnızca WASAPI cihazlarını, kanal sayılarını ve varsayılan örnekleme hızlarını gösterir.
 
 **Beklenen:** `Windows WASAPI devices:` altında hoparlör (`out=2`) ve mikrofon (`in=…`) satırları ve `default rate=… Hz`.
+
+**Uyarı: sanal ses cihazları.** Steam kuruluysa listede Steam Streaming sanal cihazları da çıkar (bu makinede [14], [16], [17]; sanal mikrofon 44100 Hz). Varsayılan cihaz yerine onlardan biri seçilirse ölçüm gerçek donanımı ölçmez; mikrofon hızı da hoparlörünkiyle uyuşmaz. Bu yüzden ses komutlarında cihazları **numarayla** ver: oturum 3'te `--output-device 15 --input-device 18` (Realtek hoparlör, Intel SST mikrofon dizisi). Numaralar cihaz eklenip çıkarıldıkça değişebilir; her oturumda önce `--list` ile kontrol et.
 
 **Sorun varsa:** `Host API 'Windows WASAPI' not found`: sounddevice'ın kendi PortAudio'su yerine başka bir sürüm yüklenmiş olabilir; `python -m sounddevice` çıktısını kaydet.
 
@@ -328,17 +353,17 @@ olcumler.md "Ölçüm koşulları" tablosuna "kapalı (hoparlör + mikrofon)" ya
 **Loopback yöntemi (ana): dahili hoparlör + dahili mikrofon.** Ses seviyesini orta (~%50) ayarla, odayı sessiz tut, laptopun önünde ses kaynağı olmasın.
 
 ```powershell
-python tools\audio_probe.py
+python -u tools\audio_probe.py --output-device 15 --input-device 18 | Tee-Object -Append data\faz0\ses.txt
 ```
 
-Her mod (shared, exclusive) ve blok (128, 256, 512) için iki test yapılır; toplam birkaç dakika sürer:
+Cihaz numaralarını `--list` ile kontrol et (4.1'deki uyarı). Her mod (shared, exclusive) ve blok (128, 256, 512) için iki test yapılır; toplam birkaç dakika sürer:
 
 1. **latency:** Yalnız çıkış stream'i 10 s sessizlik çalar. `stream.latency` (PortAudio'nun bildirdiği çıkış gecikmesi) ve underflow sayısı yazılır.
 2. **loopback:** Çift yönlü stream 10 kısa tık çalar (5 ms'lik pencerelenmiş chirp, −12 dBFS tepe) ve aynı callback'te mikrofonu kaydeder. Her tıkın kayıttaki yeri **çapraz korelasyonla** bulunur. Çıkıştaki örnek indeksi ile kayıttaki örnek indeksinin farkı **gidiş-dönüş gecikmesidir** (çıkış + giriş). Çıkış gecikmesi tek başına bu yöntemle ayrılamaz; sonuç karşılaştırma için bir üst sınırdır.
 
 **Güvenilirlik değeri (peak/noise):** Her tık için korelasyon tepesinin, tepe çevresi (±2 ms) dışındaki korelasyon değerlerinin RMS'ine oranı, dB olarak. Tık hiç yokken (yalnız gürültü) bu oran 0,5 s'lik arama penceresinde ~12–13 dB çıkıyor (sentetik testle ölçüldü); **18 dB'nin altındaki tıklar "unreliable" işaretlenir ve ortalamaya katılmaz.** Bu eşik sezgisel; ilk gerçek ölçümlerden sonra gözden geçirilecek.
 
-Tek bir kombinasyonu tekrar ölçmek için: `python tools\audio_probe.py --test loopback --modes shared --blocks 256`. Tüm seçenekler: `--help`.
+Tek bir kombinasyonu tekrar ölçmek için: `python tools\audio_probe.py --test loopback --modes shared --blocks 256` (cihaz numaralarıyla). Tüm seçenekler: `--help`. Bu testte giriş ve çıkış aynı moddadır; ayrı modlar için 4.5.
 
 **Beklenen çıktı (biçim):**
 ```
@@ -366,10 +391,51 @@ Son bölümdeki satırları olcumler.md'deki ses tablosuna yapıştır.
 **Sorun varsa:**
 - `[… ] exclusive …: FAILED: …`: 4.2'deki exclusive izni kapalı veya cihaz exclusive modda bu biçimi desteklemiyor. Hata metnini "Not" sütununa yaz.
 - Loopback `FAILED` ve mesajda örnekleme hızı geçiyor: hoparlör ve mikrofonun varsayılan biçimleri farklı (4.2).
-- Tıklar "unreliable": ses seviyesini artır (tık −12 dBFS'te; `--click-level` en fazla −6 dBFS), ses iyileştirmelerinin ikisinde de kapalı olduğunu kontrol et (4.3), odadaki gürültüyü azalt. Hâlâ tutarsızsa **yedek yönteme** geç.
+- Tıklar "unreliable": ses seviyesini artır (tık −12 dBFS'te; `--click-level` en fazla −6 dBFS), ses iyileştirmelerinin ikisinde de kapalı olduğunu kontrol et (4.3), odadaki gürültüyü azalt. Hâlâ tutarsızsa **yedek yönteme** (4.6) geç.
 - Mikrofon çok kanallıysa (dizi mikrofon) ve tık tespit edilmiyorsa `--input-channel 1` dene.
 
-### 4.5 Yedek loopback yöntemi: kablo (TRRS ayırıcı)
+### 4.5 Giriş ve çıkış modu ayrı: `--test inout`
+
+**Neden:** Oturum 3'te exclusive loopback gidiş-dönüşü shared'dan 76–79 ms uzun çıktı, ama yalnız-çıkış exclusive stream'i 5,7–13,7 ms bildirdi. Gidiş-dönüş = çıkış + giriş; uygulama ise yalnız çıkışı kullanır. Girişi sabit tutup yalnız çıkış modunu değiştirince mikrofonun gecikmesi iki ölçümde aynı kalır ve fark doğrudan çıkış farkı olur. Tersi (çıkış sabit, giriş değişir) farkın girişten gelip gelmediğini gösterir.
+
+```powershell
+python -u tools\audio_probe.py --test inout --output-device 15 --input-device 18 | Tee-Object -Append data\faz0\ses2.txt
+```
+
+Varsayılan: bloklar 128 ve 256 (512 için `--blocks 128 256 512`), üç kombinasyon (çıkış / giriş): shared / shared, exclusive / shared, shared / exclusive; kombinasyon başına 10 tık. Her blokta önce kullanılan her çıkış modu için 2 s'lik yalnız-çıkış stream'i açılır ve `stream.latency` değeri kaydedilir (`--reference-duration`). Tek bir kombinasyon için: `--out-mode exclusive --in-mode shared` (ikisi birlikte verilir).
+
+**Nasıl okunur:**
+- Her kombinasyonun satırında `duplex reports in/out … ms` (loopback stream'inin bildirdiği giriş / çıkış gecikmesi) ve `output-only stream.latency … ms` (aynı mod ve blokta yalnız-çıkış stream'i) yan yana yazılır; altındaki satır ikisinin farkını (`duplex output - output-only`) ve bir blok süresini verir.
+  - Shared'da duplex çıkışı yalnız-çıkıştan tam bir blok fazla bildirdi (oturum 3: 24,67 = 22,00 + 2,67 ms); bu kadarı beklenen sayılır.
+  - Fark bir bloktan 1 ms'den fazla büyükse `NOTE: … the duplex output path is not the output-only path` satırı çıkar. Oturum 3'te exclusive duplex çıkış için 24,00 ms bildirdi, yalnız-çıkış stream'i 5,67 ms (blok 128): fark 18 ms. Böyle olursa duplex stream'de ölçülen kazanç, uygulamanın kullanacağı yalnız-çıkış stream'inin kazancı sayılmaz; o zaman başka yöntem gerekir (ayrı giriş ve çıkış stream'i).
+- Sonda blok başına iki fark:
+  - `exclusive output gain = RT(sh,sh) - RT(ex,sh)`: pozitifse exclusive çıkış shared'dan o kadar ms hızlı.
+  - `exclusive input diff = RT(sh,ex) - RT(sh,sh)`: pozitifse exclusive giriş shared'dan o kadar ms yavaş. 76–79 ms'nin ne kadarının girişten geldiğini gösterir.
+  - `+-` değeri iki çalıştırmanın std'lerinin karesel toplamıdır (`√(std₁² + std₂²)`); fark bundan küçükse anlamlı sayılmaz.
+- Bir kombinasyon açılamazsa (`[inout   ] …: FAILED: …`) araç başka yönteme geçmez; hata metni olduğu gibi yazılır ve o farklar `n/a` olur. Hata metnini thread'e ilet.
+
+**Beklenen çıktı (biçim):**
+```
+[out-only] … (hata olursa)
+[inout   ] out shared    in shared    block 128 (2.67 ms): duplex reports in/out … / … ms; output-only stream.latency … ms; underflow 0, overflow 0
+           duplex output - output-only = +… ms (one block = 2.67 ms)
+           click  1:    … ms   peak/noise  … dB
+           ...
+[inout   ] out exclusive in shared    block 128 (2.67 ms): …
+           duplex output - output-only = +… ms (one block = 2.67 ms)
+           NOTE: the duplex output latency differs from the output-only one by more than one block; …
+...
+Mode differences (round trip, ms; +- = std of the two runs in quadrature)
+  block 128: exclusive output gain = RT(sh,sh) - RT(ex,sh) = +… +- …; exclusive input diff = RT(sh,ex) - RT(sh,sh) = +… +- …
+
+Rows for docs/olcumler.md (round trips):
+| shared | shared | 48000 | 128 | … (…-…) | … / … | … | 10/10, min … dB | |
+Rows for docs/olcumler.md (differences):
+| 128 | +… +- … | +… +- … | |
+```
+İki satır grubunu olcumler.md'deki "Ses: giriş ve çıkış modu ayrı" tablolarına yapıştır.
+
+### 4.6 Yedek loopback yöntemi: kablo (TRRS ayırıcı)
 
 Hoparlör + mikrofon ile tık tespiti tutarsız çıkarsa (çok sayıda "unreliable", büyük yayılma) bu yönteme geçilir. G15'te tek 3,5 mm kombo jak var; bu yüzden bir **TRRS ayırıcı** (tek erkek TRRS → dişi kulaklık + dişi mikrofon) ve bir **3,5 mm erkek-erkek kablo** gerekir.
 

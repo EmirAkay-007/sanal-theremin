@@ -355,3 +355,9 @@ Avuç merkezi gibi n noktanın ortalamasının gürültüyü ~√n azaltacağı 
   - Gerekçe: normal durum (telafi kapalı) 28,8–29,9 fps / p50 32 ms; arıza (telafi açık) 15–20 fps / p50 48–64 ms. Eşik iki bölgenin ortasında ve her iki tarafa ~4–5 fps / ~8 ms pay bırakıyor.
   - İki ölçüt birlikte: fps kopya karelerle yanıltılabiliyor, p50 tek tük gecikmelere duyarsız.
   - Uyarı mesajı kullanıcıya düşük ışık telafisini kapatmasını söylesin ve [faz0.md](faz0.md) 3.3'teki adımı göstersin. Kare sayısına bakılmaz: MSMF kare kopyalayarak ortalamayı 30 fps'te tutabiliyor (oturum 2'de 300 karenin 11–12'si kopya), düşüş ancak benzersiz karelerle yakalanır.
+- **Faz 2/3, pozlamayı uygulama mı sabitlesin? (Emir, 2026-10-19; karar değil).** Oturum 3'te düşük ışık telafisi kapalıyken de kamera koyu bir sahneye bakınca 19,96 fps'e (p50 48 ms) indi; aynı yerde beyaz sahneyle 29,95 fps (p50 32 ms). fps'i odanın ışığı değil, kameranın gördüğü sahnenin parlaklığı belirliyor; değerler basamaklı (30 / 20 / 15 fps). Hipotez: 50 Hz titreme önleme, pozlamayı 10 ms katlarında seçiyor ([olcumler.md](olcumler.md) Oturum 3).
+  - Seçenek: uygulama otomatik pozlamayı kapatıp pozlamayı kendisi sabitler (`CAP_PROP_AUTO_EXPOSURE` / `CAP_PROP_EXPOSURE`).
+  - Artısı: fps ışıktan bağımsız olur, hareket bulanıklığı azalır.
+  - Eksisi: görüntü koyu ve gürültülü olur.
+  - MediaPipe'ın koyu ve gürültülü görüntüye dayanıklılığı Faz 2'de ölçülecek; karar o rakamla.
+  - İlişkili: yukarıdaki Faz 3 fps uyarısı, telafi kapalıyken koyu sahnede de tetiklenir (19,96 fps < 25, p50 48 ms > 40). Uyarı metninin yalnız telafiyi mi, sahne parlaklığını da mı söyleyeceği o zaman belirlenir.

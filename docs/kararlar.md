@@ -29,7 +29,7 @@ Kaynak: Emir'in `faz0-faz1-plan.md` incelemesi.
 | 2 | Python sürümü | **3.12**, Windows'ta `py` launcher ile (`py -3.12`). Ubuntu'yla aynı sürüm, karşılaştırma temiz kalsın. |
 | 3 | ROS izolasyonu | Windows'ta geçersiz (ROS yok). Yalnızca ileride Ubuntu testi için: `scripts/setup_venv.sh` venv'in `activate` betiğine `unset PYTHONPATH` ekler; `.vscode/settings.json`'da `PYTHONPATH` yalnızca `linux` anahtarında temizlenir. |
 | 5 | Ana platform | **Windows 11** ana platform. Ubuntu 24.04 Faz 3'te karşılaştırma için test edilir; Ubuntu ölçümü Faz 3'ten sonra. |
-| 9 | Örnekleme hızı | Ses cihazının Windows'taki varsayılan biçimi (Ses ayarları → cihaz özellikleri → Gelişmiş). WASAPI paylaşımlı modda stream hızı bununla eşleşmeli. Faz 0 ölçümünden sonra kesinleşir. |
+| 9 | Örnekleme hızı | Ses cihazının Windows'taki varsayılan biçimi (Ses ayarları → cihaz özellikleri → Gelişmiş). WASAPI paylaşımlı modda stream hızı bununla eşleşmeli. Faz 0 ölçümünden sonra kesinleşir. **2026-10-19'da kesinleşti: 48000 Hz** (aşağıda). |
 | 10 | Yumuşatma yöntemi | Madde düştü; yerine Düzeltme 1. |
 | 11 | Glide süresi | τ varsayılan **15 ms**, ayarlanabilir. Kesin değer simülasyonda kulakla seçilecek. |
 | 12 | Perde aralığı | **3 oktav** (≈ 9 cent/px), ayarlanabilir. |
@@ -91,3 +91,17 @@ Kaynak: Emir'in Thread 2 önerisine onayı ve cevapları. Çalıştırma rehberi
 | Tık tespiti | Çapraz korelasyonla. Her tık için güvenilirlik değeri: korelasyon tepesinin gürültüye oranı (dB). |
 | `cam_latency.py` flash modu (2026-10-14) | `--mode counter` / `flash`, varsayılan counter (çapraz kontrol için aynen kalır). Flash: büyük alan siyah ↔ beyaz, rastgele 400–700 ms aralık; değişim zamanı = `imshow` + `waitKey` sonrası `perf_counter`. Kalibrasyonla ROI otomatik bulunur, kontrast yetersizse araç durur. ROI parlaklığı siyah/beyaz seviyelerine göre 0–1'e normalize edilir, 0,5'i geçen ilk karenin varışı ölçülür; yükselen ve düşen kenarlar ayrı. Ek olarak: ROI'nin dikey konumu (rolling shutter) ve sonda yeniden kalibrasyonla seviye kayması raporlanır; ölçüm sırasında canlı önizleme kapalıdır. Ana yöntem flash, counter 3–5 fotoğraflık çapraz kontrol. |
 | Faz 3 kamera uyarı eşiği (öneri) | Benzersiz fps < 25 veya benzersiz aralık p50 > 40 ms ise uyar; Faz 3'te kesinleşir ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6). Backend kararı `cam_latency` ölçümünden sonra; şimdilik eğilim DSHOW. |
+| `audio_probe.py --test inout` (2026-10-19) | Loopback'te çıkış ve giriş modu ayrı (`--out-mode` / `--in-mode`); duplex stream'de `extra_settings=(giriş, çıkış)`. Varsayılan kombinasyonlar (çıkış / giriş): shared / shared, exclusive / shared, shared / exclusive; bloklar 128 ve 256 (512 isteğe bağlı); kombinasyon başına 10 tık. Sonda blok başına exclusive çıkış kazancı = RT(sh, sh) − RT(ex, sh) ve exclusive giriş farkı = RT(sh, ex) − RT(sh, sh). PortAudio karışık modlu stream'i reddederse başka yönteme geçilmez, hata metni Emir'e iletilir. |
+| `cam_latency.py` kurulumu (2026-10-19) | Ana kurulum harici monitör ("Genişlet", pencere monitörde, arka planda tam ekran beyaz pencere); ayna alternatif. `Camera frames` hızı ~30 fps değilse ölçüm geçersiz. |
+
+---
+
+## 2026-10-19 — Faz 0 oturum 3 kararları
+
+Kaynak: Emir'in 2026-10-19 oturum mesajı. Ölçümler: [olcumler.md](olcumler.md) Oturum 3.
+
+| # | Konu | Karar |
+|---|---|---|
+| 9 | Örnekleme hızı | **48000 Hz** kesinleşti: çıkış (Realtek hoparlör, 24 bit 48000 Hz) ve giriş (Intel SST mikrofon dizisi, 16 bit 48000 Hz) cihazlarının Windows varsayılan biçimi. |
+
+Açık kalanlar: blok boyutu (karar 8), WASAPI modu ve kamera backend'i Faz 0 özetinde kesinleşecek; kamera backend'inde eğilim DSHOW.
