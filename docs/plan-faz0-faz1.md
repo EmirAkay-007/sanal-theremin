@@ -345,6 +345,35 @@ el / fare / senaryo ─▶ CameraSim (ops.) ─▶ HandGate ─▶ Params(log2f,
 
 **Tam ses (u_v = 1, −12 dBFS):** senaryoda u_v en fazla 0,8'dir (hedef ≈ −20 dBFS, gürültü ve vibratoyla tepe ≈ −19 dBFS). Tam ses `tests/test_dsp.py` (`test_full_range_sweep_at_full_level_never_hits_limiter`: u_v = 1'de 3 oktav süpürme, tepe ≤ −12 dBFS, limiter 0 blok) ve `tests/test_mapping.py` (`test_levels`) ile kapsanıyor.
 
+**Merge sonrası (Emir, 2026-10-19):** PR #3 merge edildi; snap eşiğinin release başlangıç seviyesine göre alınması onaylandı. Emir'in WAV analizi: süreksizlik yok; segment 9'da glide (300 → 1025 Hz, ses kesilmeden), segment 11'de ses ~30 dB düşmüşken snap.
+
+### 3.9 Faz 1 B uygulaması (`faz1/audio-engine`, 2026-10-19)
+
+Kapsam ve kabul ölçütü [kararlar.md](kararlar.md)'de (ek 3). Çalıştırma rehberi: [faz1.md](faz1.md). Aşağıdakiler B'nin seçtiği uygulama ayrıntıları; karar değil, PR incelemesinde değiştirilebilir.
+
+**Modüller.** Plan tablosundaki `engine.py` + `sd_synth.py` ikilisi tek dosyada birleşti: `src/theremin/audio/engine.py` (`AudioEngine`). İstatistik halkası ve toplayıcı ayrı: `src/theremin/audio/stats.py`. Arayüzsüz ölçüm aracı `tools/engine_probe.py`. Plan 3.1'deki `set_pitch / set_volume / set_gate` arayüzü yerine tek `set_params(Params)` (ya da `engine.params = ...`); el kaybı mantığı A'da `HandGate`'e gittiği için ayrı gate çağrısı yok.
+
+```
+kontrol thread'i ──engine.params = Params(...)──▶ callback (PortAudio thread'i, 5,33 ms'de bir)
+ (fare/kamera, araçta 30 Hz)    tek atama           params'ı bir kez oku → Renderer.render()
+                                                    → mono bloğu tüm kanallara kopyala
+                                                    → halka: giriş zamanı, süre, underflow
+istatistik thread'i ◀──── CallbackRing ───────────┘
+ (0,5 s'de bir boşaltır, yüzdelikler callback dışında)
+```
+
+- **Stream:** `sd.OutputStream(samplerate=48000, blocksize=256, dtype='float32', latency='low', channels=cihazın çıkış kanal sayısı, extra_settings=WasapiSettings(exclusive=False))`. Kanal sayısı ve WASAPI ayarı Faz 0'daki `audio_probe.py` yalnız-çıkış testiyle aynı (22,0 ms veren ayar). İşletim sistemine özel tek yer `output_extra_settings()`: WASAPI cihazında shared ayarı, diğer host API'lerde (Ubuntu, Faz 3) PortAudio varsayılanı.
+- **Callback:** `perf_counter()` → `status.output_underflow` → `params` bir kez okunur → `render()` → `np.copyto(outdata, out[:, None])`. `out[:, None]` görünümü `__init__`'te bir kez oluşturulur; `copyto` onu (N, kanal) tamponuna yayınlayarak float32'ye yazar, ara dizi yok. Kararlı durumda callback başına ayrılan bellek yalnız küçük Python nesneleri (`perf_counter` float'ları, sayaç int'leri); `tracemalloc` testi 2000 callback'te tepe < 1 kB ve net büyüme < 256 B doğruluyor. İlk çağrılarda NumPy'nin iç önbellekleri (ör. `cumsum`) bir kez ~10 kB ayırıyor; ısınma sonrası tekrar etmiyor.
+- **Hata yolları:** callback içinde istisna → sessiz blok + `errors` sayacı (stream durmaz). Beklenen blok boyundan farklı `frames` → sessiz blok + `bad_frames`. Limiter sayaçları (`clip_blocks`, `nonfinite_blocks`) A'nın `Renderer`'ından okunur.
+- **Başlatma:** stream açılmadan `renderer.amp = 0` ve faz 0; ilk blok attack (10 ms) ile sessizlikten açılır. Perde durumu korunur; ilk `Params`'taki `snap_id` farklıysa perde snap ile hedefe gider.
+- **Durdurma:** `stop()` önce `_stop_params = Params(log2f, 0, snap_id)` sonra `_stopping = True` yazar (bu sırayla, callback ikisini kilitsiz okur). Callback'ler bu hedefle release (40 ms) yapar; `stop()` en az iki blok geçmesini ve render edilen genliğin **−100 dBFS**'in (16 bitlik adımın altı) altına inmesini bekler, sonra `stream.stop()` (kuyruktaki blokları çalar) ve `close()`. −12 dBFS'ten süre 40 ms · ln(10^(88/20)) ≈ 0,41 s. Callback gelmezse 2 s sonra yine kapatır ve `False` döner.
+- **Halka:** 2^15 giriş (175 s, 3 dizi ~0,56 MB). Callback önce girişi yazar, sonra `count`'u artırır; okuyucu `count`'un altındakileri okur. Okuyucu bir tur geride kalırsa üzerine yazılan girişleri kayıp sayar (`lost`), karışık veri döndürmez. Callback aralığı ardışık giriş zamanlarının farkı; kayıp varsa o noktadaki fark hesaba girmez.
+- **Ölçüm aracı:** senaryolar `idle`, `cpu` (`os.cpu_count()` ayrı süreç, meşgul döngü), `gil` (aynı süreçte saf Python thread'i). Ana thread kontrol thread'i gibi 30 Hz'de `Params` atar (G3–G6 üçgen süpürme, 8 s, varsayılan −30 dBFS). Rapor: süre ve aralık p50/p99/max, iki bloktan (10,67 ms) ve 20 ms'den uzun aralık sayısı, underflow ve zamanları, limiter ve hata sayaçları, PASS/FAIL. Ham veri `data/faz1/engine_<senaryo>_<zaman>.npz` + `.json`. `--switch-interval-ms` ile `sys.setswitchinterval` denemesi.
+
+**Bulutta doğrulananlar (`tests/test_engine.py`, ses kartı yok):** mono bloğun her kanala kopyalanması, underflow bayrağının sayılması ve halkaya yazılması, limiter sayaçlarının motora ulaşması, istisnada ve yanlış blok boyunda sessiz blok, callback'in bellek ayırmaması, başka thread'den 2000 `Params` değişimi sırasında hatasız çalışma, başlatmada attack (ilk örnek < 1e-3), durdurmada release'in bitmesi (süre ≥ −12 → −100 dBFS release süresi, örnekler arası en büyük adım sinüsün kendi adımı kadar), halka sarma/kayıp, aralıkların boşaltmalar arasında doğru birleşmesi, ölçüm aracının argümanları, rapor ve kayıt biçimi. PortAudio stream'i yerine callback'i kendi thread'inden çağıran sahte stream kullanıldı.
+
+**Windows'ta test edilecek:** gerçek stream'in açılması ve `stream.latency`, üç senaryoda 10 dk underflow, callback süresi ve aralığı, başlat/durdur'da kulakla tık olmaması, `sys.setswitchinterval` etkisi.
+
 ---
 
 ## 4. Kararlar (Faz 0 + Faz 1)

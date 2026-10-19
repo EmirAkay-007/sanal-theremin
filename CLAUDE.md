@@ -10,7 +10,8 @@ and measurements; tools in `tools/`, results in `docs/olcumler.md`).
 **Phase 1** (audio engine played with the mouse) is split into three PRs:
 A `faz1/dsp-core` (pure DSP core, mapping, camera simulation, offline
 renderer), B `faz1/audio-engine` (sounddevice stream, shared state,
-statistics), C `faz1/mouse-ui` (`tools/mouse_theremin.py`, ear tests).
+statistics, headless probe), C `faz1/mouse-ui` (`tools/mouse_theremin.py`,
+ear tests). A is merged; B is in review.
 
 ## Read first
 
@@ -48,9 +49,14 @@ src/theremin/
   audio/dsp.py          pure DSP core: Renderer.render(Params) -> one block
                         (closed-form smoothing, phase accumulator, limiter)
   audio/analysis.py     offline analysis (smoothing response, zipper, STFT)
+  audio/engine.py       AudioEngine: sounddevice OutputStream around Renderer,
+                        shared Params, allocation-free callback, start attack /
+                        stop release; sounddevice imported lazily
+  audio/stats.py        callback ring (entry time, duration, underflow) and the
+                        collector thread that drains it (percentiles)
 tools/                  one file each, argparse. Phase 0 measurement tools do not
                         import src/theremin; Phase 1+ tools do.
-                        Phase 0 run guide: docs/faz0.md
+                        Run guides: docs/faz0.md (Phase 0), docs/faz1.md (Phase 1)
   camera_probe.py       camera format/fps/buffer readback, open time, frame intervals
   cam_latency.py        cam-to-screen latency: automatic flash mode, ms counter mode
   audio_probe.py        WASAPI latency, underflows, loopback click round trip,
@@ -58,11 +64,13 @@ tools/                  one file each, argparse. Phase 0 measurement tools do no
                         separate input and output streams (--test split)
   render_offline.py     Phase 1: scenario -> WAV + spectrogram PNG (data/faz1/),
                         tau table, dead-zone report
+  engine_probe.py       Phase 1 B: headless AudioEngine run, scenarios idle / cpu /
+                        gil, underflows, callback duration and interval
 tests/                  unittest, hardware-free (python -m unittest discover -s tests)
 docs/                   design documents (Turkish); faz0.md = Phase 0 run guide
 ```
 
-Planned (not created yet): the rest of `src/theremin/` (Phase 1 B/C, Phase 2),
+Planned (not created yet): the rest of `src/theremin/` (Phase 1 C, Phase 2),
 `models/` (`*.task` files, git-ignored). `data/` is git-ignored.
 
 ## Setup and run
@@ -100,6 +108,13 @@ python tools\render_offline.py tau-table
 python tools\render_offline.py dead-zone
 ```
 
+Phase 1 B engine probe (Windows, sound card; guide in `docs/faz1.md`):
+
+```powershell
+python tools\engine_probe.py --list
+python -u tools\engine_probe.py --output-device 15 --scenario all   # 3 x 10 min
+```
+
 ## Rules
 
 - Python 3.12, venv + pip. Dependencies go in `requirements.txt` (direct only,
@@ -114,8 +129,8 @@ python tools\render_offline.py dead-zone
 - Platform-independent code: `pathlib` for paths, OS-specific code in one place.
 - Audio callback: no locks, I/O, `print`, per-sample Python loops or
   allocations. See `docs/plan-faz0-faz1.md`, section 3.5. `Renderer.render()`
-  follows this (buffers preallocated, `out=` everywhere; a tracemalloc test
-  guards it); keep it that way.
+  and `AudioEngine.callback()` follow this (buffers preallocated, `out=`
+  everywhere; tracemalloc tests guard both); keep it that way.
 - `tools/`: Phase 0 measurement tools stay standalone (no `theremin` import);
   Phase 1 and later tools import the package.
 - Hardware (camera, sound card) is not available in cloud sessions: test what
