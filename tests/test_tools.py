@@ -211,7 +211,8 @@ class FakeDuplexSD:
         output_underflow = False
         input_overflow = False
 
-    def __init__(self, delay: int, block: int):
+    def __init__(self, delay, block: int):
+        # delay: samples, or a function of (in_exclusive, out_exclusive) -> samples
         self.delay = delay
         self.block = block
 
@@ -221,8 +222,27 @@ class FakeDuplexSD:
     def query_devices(self, index):
         return {"max_output_channels": 2, "max_input_channels": 1}
 
-    def Stream(self, callback, finished_callback, channels, **kwargs):
+    def sleep(self, ms):
+        pass
+
+    def OutputStream(self, extra_settings=None, **kwargs):
+        class _Out:
+            latency = 0.0057 if extra_settings["exclusive"] else 0.022
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        return _Out()
+
+    def Stream(self, callback, finished_callback, channels, extra_settings=None, **kwargs):
         sd = self
+        delay = self.delay
+        if callable(delay):
+            in_set, out_set = extra_settings
+            delay = delay(in_set["exclusive"], out_set["exclusive"])
 
         class _Stream:
             latency = (0.010, 0.020)
@@ -232,7 +252,7 @@ class FakeDuplexSD:
                 history = np.zeros(0, dtype=np.float32)
                 while True:
                     start = history.size
-                    src = np.arange(start, start + sd.block) - sd.delay
+                    src = np.arange(start, start + sd.block) - delay
                     indata = np.zeros((sd.block, in_ch), dtype=np.float32)
                     valid = src >= 0
                     indata[valid, 0] = 0.1 * history[src[valid]] if src[valid].size else 0
@@ -265,6 +285,57 @@ class TestLoopbackBookkeeping(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestInOutDifferences(unittest.TestCase):
+    def test_mode_differences(self):
+        rt = {
+            ("shared", "shared", 128): {"mean_ms": 52.0, "std_ms": 0.3},
+            ("exclusive", "shared", 128): {"mean_ms": 40.0, "std_ms": 0.4},
+            ("shared", "exclusive", 128): {"mean_ms": 130.0, "std_ms": 1.0},
+            ("shared", "shared", 256): {"mean_ms": 58.0, "std_ms": 0.0},
+        }
+        d = audio_probe.mode_differences(rt)
+        self.assertAlmostEqual(d[128]["out_gain"]["ms"], 12.0)
+        self.assertAlmostEqual(d[128]["out_gain"]["std_ms"], 0.5)
+        self.assertAlmostEqual(d[128]["in_diff"]["ms"], 78.0)
+        self.assertIsNone(d[256]["out_gain"])  # exclusive run missing (e.g. refused)
+        self.assertIsNone(d[256]["in_diff"])
+
+    def test_differences_through_fake_duplex_stream(self):
+        # Round trip = 2400 samples + 600 for exclusive input - 300 for exclusive output.
+        args = audio_probe.parse_args(["--test", "inout", "--clicks", "3"])
+        self.assertEqual(args.blocks, [128, 256])
+        fs = 48000
+        rt = {}
+        for block in args.blocks:
+            sd = FakeDuplexSD(delay=lambda in_ex, out_ex: 2400 + 600 * in_ex - 300 * out_ex, block=block)
+            for out_mode, in_mode in audio_probe.INOUT_COMBOS:
+                r = audio_probe.run_loopback_test(sd, 1, 2, fs, block, out_mode, args, in_mode=in_mode)
+                rt[(out_mode, in_mode, block)] = r["summary"]
+        for block, d in audio_probe.mode_differences(rt).items():
+            self.assertAlmostEqual(d["out_gain"]["ms"], 300 * 1000 / fs, places=6)
+            self.assertAlmostEqual(d["in_diff"]["ms"], 600 * 1000 / fs, places=6)
+
+    def test_run_inout_report(self):
+        args = audio_probe.parse_args(["--test", "inout", "--clicks", "2", "--blocks", "128"])
+        sd = FakeDuplexSD(delay=lambda in_ex, out_ex: 2400 + 600 * in_ex - 300 * out_ex, block=128)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = audio_probe.run_inout(sd, 1, 2, 48000, args)
+        text = out.getvalue()
+        self.assertEqual(rc, 0, text)
+        self.assertIn("exclusive output gain = RT(sh,sh) - RT(ex,sh) = +6.25", text)
+        self.assertIn("exclusive input diff = RT(sh,ex) - RT(sh,sh) = +12.50", text)
+        self.assertIn("NOTE: the duplex stream reports a different output latency", text)
+        self.assertEqual(sum(1 for line in text.splitlines() if line.startswith("| shared")
+                             or line.startswith("| exclusive")), 3)
+
+    def test_out_and_in_mode_go_together(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            audio_probe.parse_args(["--test", "inout", "--out-mode", "exclusive"])
+        a = audio_probe.parse_args(["--test", "inout", "--out-mode", "exclusive", "--in-mode", "shared"])
+        self.assertEqual((a.out_mode, a.in_mode), ("exclusive", "shared"))
+        self.assertEqual(audio_probe.parse_args([]).blocks, [128, 256, 512])
 
 
 class TestFlashDetection(unittest.TestCase):

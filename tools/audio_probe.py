@@ -14,6 +14,20 @@ For every combination of mode (shared / exclusive) and block size (128 / 256
             latency. Each click also gets a reliability value: the correlation
             peak over the RMS of the correlation away from the peak, in dB.
 
+  inout     Loopback with the output and input modes set separately
+            (--test inout). Default combinations, output/input:
+            shared/shared, exclusive/shared, shared/exclusive. The microphone
+            latency is the same in the first two, so their difference is the
+            output difference:
+                exclusive output gain = RT(sh, sh) - RT(ex, sh)
+                exclusive input diff  = RT(sh, ex) - RT(sh, sh)
+            Next to each duplex result the probe prints the output latency the
+            duplex stream reports and the stream.latency of an output-only
+            stream in the same mode and block: if they differ, the duplex
+            stream does not use the output-only path and the gain above does
+            not describe it. If PortAudio refuses a mixed-mode duplex stream,
+            the error is printed; there is no fallback.
+
 The sample rate defaults to the output device's default format (decision 9),
 which PortAudio reports as the WASAPI shared-mode mix format. Exclusive mode
 fails when Windows does not allow exclusive control of the device; the probe
@@ -23,6 +37,7 @@ Usage (Windows, venv active):
     python tools\\audio_probe.py --list
     python tools\\audio_probe.py
     python tools\\audio_probe.py --test loopback --modes shared --blocks 256
+    python tools\\audio_probe.py --test inout --blocks 128 256
 
 Standalone: no imports from src/theremin. sounddevice is imported in main()
 so the analysis functions can be tested without an audio device.
@@ -60,9 +75,14 @@ MIN_RELIABLE_DB = 18.0
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--list", action="store_true", help="list WASAPI devices and exit")
-    p.add_argument("--test", choices=("latency", "loopback", "all"), default="all")
-    p.add_argument("--modes", nargs="+", choices=MODES, default=list(MODES))
-    p.add_argument("--blocks", nargs="+", type=int, default=[128, 256, 512])
+    p.add_argument("--test", choices=("latency", "loopback", "all", "inout"), default="all")
+    p.add_argument("--modes", nargs="+", choices=MODES, default=list(MODES),
+                   help="latency / loopback / all: modes, the same for input and output")
+    p.add_argument("--out-mode", choices=MODES,
+                   help="inout: run only this output mode (with --in-mode) instead of the default combinations")
+    p.add_argument("--in-mode", choices=MODES, help="inout: input mode, see --out-mode")
+    p.add_argument("--blocks", nargs="+", type=int,
+                   help="block sizes (default 128 256 512; inout: 128 256)")
     p.add_argument("--output-device", type=int, help="device index (default: WASAPI default output)")
     p.add_argument("--input-device", type=int, help="device index (default: WASAPI default input)")
     p.add_argument("--samplerate", type=int, help="default: the output device's default format")
@@ -75,7 +95,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="longest round trip searched, seconds (must be < --click-interval)")
     p.add_argument("--click-level", type=float, default=-12.0, help="click peak level in dBFS")
     p.add_argument("--input-channel", type=int, default=0, help="microphone channel used for detection")
+    p.add_argument("--reference-duration", type=float, default=2.0,
+                   help="inout: seconds of the output-only stream opened for its stream.latency")
     args = p.parse_args(argv)
+    if args.blocks is None:
+        args.blocks = [128, 256] if args.test == "inout" else [128, 256, 512]
+    if (args.out_mode is None) != (args.in_mode is None):
+        p.error("--out-mode and --in-mode go together")
     if args.max_delay >= args.click_interval:
         p.error("--max-delay must be smaller than --click-interval")
     if args.click_level > -6.0:
@@ -154,6 +180,32 @@ def summarize_delays(delays_ms: list[float], pnrs_db: list[float]) -> dict[str, 
     return out
 
 
+# Output / input combinations of --test inout.
+INOUT_COMBOS = (("shared", "shared"), ("exclusive", "shared"), ("shared", "exclusive"))
+
+
+def mode_differences(rt: dict) -> dict:
+    """Per block: exclusive output gain and exclusive input difference.
+
+    rt maps (out_mode, in_mode, block) to {"mean_ms", "std_ms"} of the round
+    trip. A difference is None when one of its two runs is missing; its
+    uncertainty is the two standard deviations added in quadrature.
+    """
+    def diff(a, b):
+        if a is None or b is None or math.isnan(a["mean_ms"]) or math.isnan(b["mean_ms"]):
+            return None
+        return {"ms": a["mean_ms"] - b["mean_ms"], "std_ms": math.hypot(a["std_ms"], b["std_ms"])}
+
+    out = {}
+    for block in sorted({k[2] for k in rt}):
+        sh_sh = rt.get(("shared", "shared", block))
+        out[block] = {
+            "out_gain": diff(sh_sh, rt.get(("exclusive", "shared", block))),
+            "in_diff": diff(rt.get(("shared", "exclusive", block)), sh_sh),
+        }
+    return out
+
+
 # --- Device handling ----------------------------------------------------------
 
 def find_wasapi(sd) -> tuple[int, dict]:
@@ -185,7 +237,8 @@ def fmt_ms(seconds) -> str:
 
 # --- Tests --------------------------------------------------------------------
 
-def run_latency_test(sd, out_dev: int, fs: int, block: int, mode: str, args) -> dict:
+def run_latency_test(sd, out_dev: int, fs: int, block: int, mode: str, args,
+                     duration: float | None = None) -> dict:
     channels = sd.query_devices(out_dev)["max_output_channels"]
     counts = {"underflow": 0, "callbacks": 0}
 
@@ -199,11 +252,14 @@ def run_latency_test(sd, out_dev: int, fs: int, block: int, mode: str, args) -> 
                          dtype="float32", latency=args.latency,
                          extra_settings=wasapi_settings(sd, mode), callback=callback) as stream:
         latency = stream.latency
-        sd.sleep(int(args.duration * 1000))
+        sd.sleep(int((args.duration if duration is None else duration) * 1000))
     return {"latency": latency, **counts}
 
 
-def run_loopback_test(sd, in_dev: int, out_dev: int, fs: int, block: int, mode: str, args) -> dict:
+def run_loopback_test(sd, in_dev: int, out_dev: int, fs: int, block: int, mode: str, args,
+                      in_mode: str | None = None) -> dict:
+    """Duplex click test. `mode` is the output mode; the input uses `in_mode`
+    (default: the same as the output)."""
     out_ch = sd.query_devices(out_dev)["max_output_channels"]
     in_ch = sd.query_devices(in_dev)["max_input_channels"]
     if args.input_channel >= in_ch:
@@ -230,10 +286,11 @@ def run_loopback_test(sd, in_dev: int, out_dev: int, fs: int, block: int, mode: 
         if pos + n >= play.size:
             raise sd.CallbackStop
 
-    settings = wasapi_settings(sd, mode)
+    out_settings = wasapi_settings(sd, mode)
+    in_settings = wasapi_settings(sd, in_mode or mode)
     with sd.Stream(device=(in_dev, out_dev), samplerate=fs, blocksize=block,
                    channels=(in_ch, out_ch), dtype="float32", latency=args.latency,
-                   extra_settings=(settings, settings), callback=callback,
+                   extra_settings=(in_settings, out_settings), callback=callback,
                    finished_callback=done.set) as stream:
         latency = stream.latency
         done.wait(timeout=play.size / fs + 5.0)
@@ -246,6 +303,79 @@ def run_loopback_test(sd, in_dev: int, out_dev: int, fs: int, block: int, mode: 
     return {"latency": latency, "delays_ms": delays_ms, "pnrs_db": pnrs,
             "summary": summarize_delays(delays_ms, pnrs),
             "underflow": state["underflow"], "overflow": state["overflow"]}
+
+
+def print_clicks(r: dict) -> None:
+    s = r["summary"]
+    for k, (d, q) in enumerate(zip(r["delays_ms"], r["pnrs_db"]), 1):
+        flag = "" if q >= MIN_RELIABLE_DB else "  <- unreliable"
+        print(f"           click {k:2d}: {d:7.2f} ms   peak/noise {q:5.1f} dB{flag}")
+    print(f"           reliable {s['n_reliable']}/{s['n_total']}: mean {s['mean_ms']:.2f} ms, "
+          f"min {s['min_ms']:.2f}, max {s['max_ms']:.2f}, std {s['std_ms']:.2f}, "
+          f"lowest peak/noise {s['min_pnr_db']:.1f} dB")
+
+
+def run_inout(sd, in_dev: int, out_dev: int, fs: int, args) -> int:
+    combos = [(args.out_mode, args.in_mode)] if args.out_mode else list(INOUT_COMBOS)
+    reference: dict[tuple[str, int], float | None] = {}   # (out mode, block) -> output-only latency
+    rt: dict[tuple[str, str, int], dict] = {}
+    rows = []
+    for block in args.blocks:
+        for out_mode in sorted({c[0] for c in combos}):
+            try:
+                ref = run_latency_test(sd, out_dev, fs, block, out_mode, args, args.reference_duration)
+                reference[(out_mode, block)] = ref["latency"]
+            except Exception as exc:
+                reference[(out_mode, block)] = None
+                print(f"[out-only] {out_mode:9s} block {block:3d}: FAILED: {exc}")
+        for out_mode, in_mode in combos:
+            label = f"out {out_mode:9s} in {in_mode:9s} block {block:3d} ({block * 1000 / fs:.2f} ms)"
+            row = {"out": out_mode, "in": in_mode, "block": block}
+            try:
+                r = run_loopback_test(sd, in_dev, out_dev, fs, block, out_mode, args, in_mode=in_mode)
+            except Exception as exc:
+                row["error"] = f"{type(exc).__name__}: {exc}"
+                print(f"[inout   ] {label}: FAILED: {row['error']}")
+                rows.append(row)
+                continue
+            ref = reference.get((out_mode, block))
+            row.update(r=r, ref=ref)
+            rt[(out_mode, in_mode, block)] = r["summary"]
+            ref_txt = fmt_ms(ref) if ref is not None else "failed"
+            print(f"[inout   ] {label}: duplex reports in/out {fmt_ms(r['latency'])} ms; "
+                  f"output-only stream.latency {ref_txt} ms; underflow {r['underflow']}, "
+                  f"overflow {r['overflow']}")
+            if ref is not None and abs(r["latency"][1] - ref) > 0.001:
+                print("           NOTE: the duplex stream reports a different output latency than the "
+                      "output-only stream; the duplex output path is not the output-only path.")
+            print_clicks(r)
+            rows.append(row)
+
+    diffs = mode_differences(rt)
+    print("\nMode differences (round trip, ms; +- = std of the two runs in quadrature)")
+    for block, d in diffs.items():
+        def txt(x):
+            return "n/a" if x is None else f"{x['ms']:+.2f} +- {x['std_ms']:.2f}"
+        print(f"  block {block:3d}: exclusive output gain = RT(sh,sh) - RT(ex,sh) = {txt(d['out_gain'])}; "
+              f"exclusive input diff = RT(sh,ex) - RT(sh,sh) = {txt(d['in_diff'])}")
+
+    print("\nRows for docs/olcumler.md (round trips):")
+    for row in rows:
+        head = f"| {row['out']} | {row['in']} | {fs} | {row['block']} |"
+        if "error" in row:
+            print(f"{head} failed | - | - | - | {row['error']} |")
+            continue
+        s = row["r"]["summary"]
+        ref_txt = fmt_ms(row["ref"]) if row["ref"] is not None else "failed"
+        print(f"{head} {s['mean_ms']:.2f} ({s['min_ms']:.2f}-{s['max_ms']:.2f}) | "
+              f"{fmt_ms(row['r']['latency'])} | {ref_txt} | "
+              f"{s['n_reliable']}/{s['n_total']}, min {s['min_pnr_db']:.1f} dB | |")
+    print("Rows for docs/olcumler.md (differences):")
+    for block, d in diffs.items():
+        def cell(x):
+            return "-" if x is None else f"{x['ms']:+.2f} +- {x['std_ms']:.2f}"
+        print(f"| {block} | {cell(d['out_gain'])} | {cell(d['in_diff'])} | |")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -267,13 +397,16 @@ def main(argv: list[str] | None = None) -> int:
     fs = args.samplerate or int(out_info["default_samplerate"])
     print(f"sounddevice {sd.__version__}, {sd.get_portaudio_version()[1]}")
     print(f"Output [{out_dev}] {out_info['name']}, default rate {out_info['default_samplerate']:.0f} Hz")
-    if args.test in ("loopback", "all"):
+    if args.test in ("loopback", "all", "inout"):
         in_info = sd.query_devices(in_dev)
         print(f"Input  [{in_dev}] {in_info['name']}, default rate {in_info['default_samplerate']:.0f} Hz")
         if int(in_info["default_samplerate"]) != fs:
             print("WARNING: input and output default rates differ; the duplex stream will not "
                   "open in shared mode. Set both devices to the same default format.")
     print(f"Sample rate {fs} Hz, suggested latency '{args.latency}'\n")
+
+    if args.test == "inout":
+        return run_inout(sd, in_dev, out_dev, fs, args)
 
     rows = []
     for mode in args.modes:
