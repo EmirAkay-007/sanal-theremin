@@ -302,7 +302,41 @@ Kayıp blok aracın kendi sayımı (`--reanalyze`, `data\faz1\reanalyze.txt`): i
 
 ### Faz 1 C — fareyle çalınan theremin (`tools/mouse_theremin.py`)
 
-(Windows'ta doldurulacak: üç oturumun kulak testleri ve 10 dk gerçek yük ölçümü; rehber [faz1.md](faz1.md) Bölüm 5.)
+Rehber: [faz1.md](faz1.md) Bölüm 5. Oturum 2 (τ seçimi, T9–T15) ve Oturum 3 (T16 + 10 dk gerçek yük ölçümü) yapılacak.
+
+#### Faz 1-C Oturum 1 — işlevsel kontroller (T1–T8, Emir, 2026-10-20)
+
+Koşullar: laptop hoparlörü, Windows ses düzeyi %30, ekran ölçekleme %125. Çalışma alanı 1536×864 → pencere 1280×640 otomatik seçildi, ekrana sığdı. Aracın varsayılanları: simülasyon kapalı, glide 15, attack 10, release 40 ms. Dört çalıştırma, toplam ~7,4 dk.
+
+| Süre | Kayıp blok | Olay | > 20 ms aralık | Aralık max | Süre max | UI aralık max | UI donması (> 100 ms) | İmleç ofseti medyanı (fare olayı) | Ölçüt (≤ 3 blok) |
+|---|---|---|---|---|---|---|---|---|---|
+| 155,7 s | −1,6 | 0 | 0 | 16,7 ms | 2,2 ms | 28 ms | 0 | +0,0, +0,0 px (7256) | PASS |
+| 227,9 s | −1,3 | 0 | 0 | 17,0 ms | 1,7 ms | 33 ms | 0 | +0,0, +0,0 px (4910) | PASS |
+| 15,3 s | −1,7 | 0 | 0 | 15,4 ms | 0,3 ms | 25 ms | 0 | +0,0, +0,0 px (318) | PASS |
+| 44,8 s | −0,4 | 0 | 0 | 15,8 ms | 2,4 ms | 27 ms | 0 | +0,0, +0,0 px (1007) | PASS |
+
+UI aralığı p50 ~16,6 ms (~60 fps). `stop: release reached the floor = True` dört çalıştırmada da.
+
+Kulak testleri (evet/hayır; sekizi de beklenen sonucu verdi):
+
+| Test | Soru | Cevap |
+|---|---|---|
+| T1 | Pencere ekrana sığıyor mu? Artı ve daire imlecin ucunda mı? | evet; evet. İmleç ofseti medyanı ölçütü (≤ 2 px) 13 491 fare olayında 0,0 px ile doğrulandı. |
+| T2 | Girişte tık? `q` ile çıkışta tık? | hayır; hayır |
+| T3 | Ölü bölgede tam sessizlik? | evet |
+| T4 | Glissandoda (simülasyon kapalı) basamak ya da pürüz? | hayır |
+| T5 | Pencereden çıkışta yumuşak sönme? Tık? | evet; hayır |
+| T6 | Kısa kayıpta (sağ tuş < 0,1 s) ses kesildi mi? | hayır |
+| T7 | Başka yerde dönüşte kayan perde? | hayır (sağ tuş); hayır (pencere dışı) |
+| T8 | Hızlı aç/kapada tık? | hayır |
+
+- **Gözlem (Emir): kayıp blok dört çalıştırmada da negatif** (−0,4 … −1,7; ort. −1,25). B'de idle +0,5, cpu −0,9 idi. ±2'lik gürültü bandının içinde ama tek yönlü; gerçek bir kaymaysa ≤ 3 eşiğini fiilen ~4'e çıkarır. Oturum 3'ün 10 dk ölçümünde olay sütunuyla birlikte değerlendirilecek. Karar yok.
+- **Hesap (ölçüm değil):** simetrik bir gürültüde dördünün de negatif çıkma olasılığı 1/16. Saat farkı açıklaması bu sayılarla uyuşmuyor: kayıp blok süreyle ölçeklenmiyor (15,3 s'de −1,7, 227,9 s'de −1,3); 15,3 s'de −1,7 blok ~600 ppm demek, B'de ölçülen saat farkı 5 ve −8 ppm. Kayma varsa uç noktalardan geliyor: kayıp blok = son callback'in nominal ızgaraya göre gecikmesi − çapa callback'inin (ilk callback + 1 s) gecikmesi + gerçek kayıp, blok cinsinden.
+- **Hipotezler (Claude, ölçülmedi):**
+  - *H1, durdurmada kalan bloklar art arda:* `engine.stop()` release'ten sonra `stream.stop()` çağırıyor; PortAudio durdururken kalan tamponu birkaç callback'le hızla doldurursa son callback'ler erken gelir ve sayım negatife kayar. Büyüklük (1–2 blok) buna uyar. B de aynı yolla duruyor; idle +0,5 bununla çelişiyor ama tek örnek.
+  - *H2, uçlarda farklı yük:* çapa callback'i UI ve kontrol thread'leri çalışırken gelir, son callback'ler ise onlar durduktan sonra (release sırasında GIL'i isteyen başka thread yok). B'de yük (cpu) durdurmadan sonra kalkıyor, yani B'de bu asimetri yok. Zayıf yanı büyüklük: switchinterval 1 ms iken GIL beklemesinin ortalama ~6,7 ms (1,25 blok) olması beklenmez.
+  - *H3, `timeBeginPeriod(1)`:* yalnız fare aracı sistem zamanlayıcısını 1 ms'ye alıyor, `engine_probe` almıyor. PortAudio'nun WASAPI thread'inin uyanma düzenini, yani callback'lerin patlama düzenini değiştirebilir.
+  - *Ayırt etme, kayıtlı `.npz` ile (yeni ölçüm gerekmez):* `t_enter_s`'ten açık dizisi a[k] = (t[k] − t[çapa])/5,333 ms − (k − çapa). a'nın 0'dan kayıp blok değerine nerede indiğine bakılır. Çapadan hemen sonra inip sabit kalıyorsa çapa geç gelmiş (başlangıç etkisi). Son UI tikinde (`ui_t_s`'nin sonu, release başlangıcı) iniyorsa H2. Yalnız son birkaç callback'te, release bittikten sonra iniyorsa H1. Doğrusal eğimse saat farkı. H3 için C ve B idle `.npz`'lerinde aralık dağılımı karşılaştırılır.
 
 ## Faz 2 — El takibi
 
