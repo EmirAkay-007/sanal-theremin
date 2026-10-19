@@ -321,7 +321,7 @@ sanal-theremin/
 │   │   └── sd_synth.py        # sounddevice uygulaması
 │   ├── ui/overlay.py          # OpenCV overlay (ileride PySide6/QML)
 │   └── app.py
-├── tools/                     # gecikme ölçümü, veri kaydı, fare-theremin (tek dosya, src/theremin'e bağımsız)
+├── tools/                     # gecikme ölçümü, veri kaydı, fare-theremin (tek dosya; 2026-10-19: yalnız Faz 0 ölçüm araçları src/theremin'den bağımsız, sonrakiler paketi import eder)
 ├── notebooks/                 # titreme/gecikme analizleri
 ├── data/                      # (eğitim yapılırsa) kayıtlı landmark'lar
 └── tests/

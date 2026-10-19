@@ -203,11 +203,14 @@ Modüller (klasör yapısıyla uyumlu):
 | `mapping.py` | u → log2(f), u → genlik | Faz 3'te el kaynağı aynı eşlemeyi kullanır |
 | `tools/mouse_theremin.py` | Fare kaynağı + kamera simülasyonu + UI | Faz 1'in çalıştırılabilir çıktısı |
 
+**2026-10-19 (Faz 1 A):** gerçekleşen yollar `src/theremin/mapping.py`, `src/theremin/audio/dsp.py`, `src/theremin/sim.py`, `src/theremin/audio/analysis.py` (çevrimdışı analiz) ve `tools/render_offline.py`. `engine.py` / `sd_synth.py` B'de, `tools/mouse_theremin.py` C'de. Ayrıntı Bölüm 3.8.
+
 `set_pitch` Hz alır ama içeride `log2(f)` saklanır; yumuşatma log uzayında yapılır ki glide müzikal olarak eşit hızda olsun (A2→A3 ile A4→A5 aynı sürede).
 
 ### 3.2 Paylaşılan durum
 
 - `shared.params = (log2f_hedef, amp_hedef, gate, snap_id, t)` — değişmez tuple.
+  - **2026-10-19 (Faz 1 A):** uygulamada `Params(log2f, amp, snap_id)`. Gate hedef genliğe katıldı (el kaybı mantığı kontrol tarafında, `amp = 0` = kapalı); zaman damgası B'de bayat veri kontrolü gerekirse eklenir.
 - Ana thread yeni tuple'ı **atar**, callback **bir kez okur**. Referans ataması/okuması CPython'da atomik; kilit yok, yarım güncelleme yok.
 - `snap_id` (Düzeltme 4): "glide'sız atla" isteği bir **bayrak değil, sayaç**tır. El geri döndüğünde ana thread `snap_id`'yi bir artırır. Callback, son gördüğü `snap_id`'yi kendi durumunda tutar; yeni değer farklıysa `log2f` durumunu doğrudan hedefe eşitler ve gördüğü değeri günceller.
   - Neden bayrak değil: bayrağı kim, ne zaman sıfırlayacak? Callback sıfırlarsa paylaşılan durumu iki thread yazar (kilit gerekir); ana thread sıfırlarsa callback bayrağı hiç görmeden kaçırabilir veya iki kez uygulayabilir. Sayaçta yalnızca ana thread yazar, callback yalnızca okur; her snap tam bir kez uygulanır.
@@ -238,7 +241,7 @@ y[n] = hedef + (y₀ − hedef) · e^(−n/(τ·fs)),   n = 1…N
 
 Parametreler:
 - `log2f`: τ_glide, varsayılan **15 ms**, ayarlanabilir (karar 11). Log uzayında yumuşatılır ki glide müzikal olarak eşit hızda olsun.
-- `amp`: aynı formül, **attack ve release için iki ayrı τ** (ör. 5 ms / 80 ms; kulakla seçilecek). Hedef mevcut değerden büyükse attack τ'su, küçükse release τ'su kullanılır. Gate kapanınca hedef 0, release ile söner.
+- `amp`: aynı formül, **attack ve release için iki ayrı τ** (2026-10-19 kararı: attack 10 ms, release 40 ms; kulak testinde 5/10/20 ve 20/40/80). Hedef mevcut değerden büyükse attack τ'su, küçükse release τ'su kullanılır. Gate kapanınca hedef 0, release ile söner.
 - `snap_id` değiştiğinde `log2f` durumu doğrudan hedefe eşitlenir (Bölüm 3.2).
 
 **Glide ile vibrato arasındaki takas (Düzeltme 2).** Glide tek kutuplu alçak geçiren filtredir; kesim frekansı `fc = 1/(2πτ)`, f frekansındaki salınımın korunan oranı `1/√(1 + (f/fc)²)`:
@@ -256,7 +259,8 @@ Parametreler:
 **Ses eğrisi (karar 13).** Taban −40 dB, el aşağı = sessiz; `u_v = 0` tam sessizlik (genlik hedefi 0), −40 dB değil.
 
 **Güvenlik limiteri (Düzeltme 5).** Zincirin son aşamasında sabit **−6 dBFS** tavan (doğrusal 10^(−6/20) ≈ 0,501); her koşulda aktif, kapatılamaz.
-- **[AÇIK, Faz 1 tasarımında önerilecek]:** Limiterin yapısı (sert kırpma / kazanç azaltan limiter) ve en yüksek genliğin (`u_v = 1`) tavana göre nerede durduğu. Tam genlikli sinüs tavanın üstündeyse limiter her zaman devrede olur ve sinüsü kırparak harmonik ekler; tavanın bir güvenlik ağı olarak kalması için en yüksek seviyenin tavanın altında seçilmesi gerekir.
+- **2026-10-19'da kapandı:** en yüksek seviye −12 dBFS ([kararlar.md](kararlar.md)); limiter ±0,501'de sert kırpma, normal çalmada devreye girmez (Bölüm 3.8).
+- **[Eski not]:** Limiterin yapısı (sert kırpma / kazanç azaltan limiter) ve en yüksek genliğin (`u_v = 1`) tavana göre nerede durduğu. Tam genlikli sinüs tavanın üstündeyse limiter her zaman devrede olur ve sinüsü kırparak harmonik ekler; tavanın bir güvenlik ağı olarak kalması için en yüksek seviyenin tavanın altında seçilmesi gerekir.
 
 ### 3.5 Callback içinde yasaklar ve nedenleri
 
@@ -290,10 +294,49 @@ Bununla:
 
 ### 3.7 Faz 1 test ve ölçütleri
 
-- **Çevrimdışı (ses kartı yok):** `dsp.render` ile hızlı bir frekans süpürmesi üret; dalgada süreksizlik yok, spektrogramda zipper bandı yok (notebook'ta çizilir).
-- **Canlı:** 1 dakika çalma + aynı anda CPU yükü (ör. pencereyi sürükleme, bir derleme) → underrun = 0, callback süresinin p99'u blok süresinin < %30'u, LatencyMon'da kırmızı uyarı yok (Windows; Ubuntu'da Faz 3'te `pw-top` ERR = 0).
+- **Çevrimdışı (ses kartı yok):** `dsp.render` ile hızlı bir frekans süpürmesi üret; dalgada süreksizlik yok, spektrogramda zipper bandı yok (notebook'ta çizilir; 2026-10-19: notebook yerine `tools/render_offline.py` WAV + PNG üretiyor, Bölüm 3.8).
+- **Canlı (2026-10-19'da değişti, B'nin kabul ölçütü [kararlar.md](kararlar.md)'de: 10 dk, üç senaryo, 0 underflow zorunlu; yüksüzde p99 < 1 ms ve callback aralığı tanı amaçlı). Eski metin:** 1 dakika çalma + aynı anda CPU yükü (ör. pencereyi sürükleme, bir derleme) → underrun = 0, callback süresinin p99'u blok süresinin < %30'u, LatencyMon'da kırmızı uyarı yok (Windows; Ubuntu'da Faz 3'te `pw-top` ERR = 0).
 - **Kulak testi:** hızlı glissando, ani susturma, el kaybı/dönüş senaryosu tıksız; yapay vibrato açıkken farklı τ değerleri karşılaştırılır.
 - **Limiter:** çıkış hiçbir koşulda −6 dBFS'i aşmaz (çevrimdışı `dsp.render` ile en kötü durum girdileriyle kontrol).
+
+### 3.8 Faz 1 A uygulaması (`faz1/dsp-core`, 2026-10-19)
+
+Kararlar [kararlar.md](kararlar.md) "2026-10-19 — Faz 1 kararları"nda. Burada A'nın bu kararlara dayanarak seçtiği uygulama ayrıntıları var; karar değil, PR incelemesinde değiştirilebilir.
+
+**Modüller ve veri akışı.**
+
+```
+el / fare / senaryo ─▶ CameraSim (ops.) ─▶ HandGate ─▶ Params(log2f, amp, snap_id) ─▶ Renderer.render() ─▶ blok
+  (u_p, u_v)            30 Hz tut, gürültü,   PitchMap,     değişmez tuple                 (callback'te, B)
+                        vibrato, el kaybı     VolumeMap
+```
+
+- `mapping.py`: `PitchMap` (`log2f = log2(f_min) + oktav·u_p`, varsayılan G3 = 440·2^(−14/12) = 196,0 Hz, 3 oktav); `VolumeMap` (ölü bölgenin üstünde dB'de doğrusal: `u_v` = ölü bölge+ → −52 dBFS, `u_v = 1` → −12 dBFS; tepe −6 dBFS'e eşit veya üstündeyse hata); `HandGate` (el kaybı, snap sayacı); `Params`.
+- `audio/dsp.py`: `Renderer`, blok boyutu sabit, bütün tamponlar `__init__`'te ayrılır; `render()` dizi ayırmaz (testte `tracemalloc` ile doğrulanıyor). Azalma tabloları `set_taus()` ile callback dışında hesaplanıp referansla değiştirilir.
+- `sim.py`: `CameraSim` (UI döngüsü için `poll(t, el)`, çevrimdışı için `frames()`), `FrameIntervalModel`, senaryo segmentleri.
+- `audio/analysis.py` ve `tools/render_offline.py`: çevrimdışı ölçüm, WAV ve spektrogram PNG. Çıktı `data/faz1/` (git-ignored).
+
+**Seçilen ayrıntılar.**
+- **Ölü bölge varsayılanı 0,03.** Ses gürültüsü σ 0,4 dB, 40 dB'lik aralıkta `u_v` cinsinden σ ≈ 0,01; 0,03 = 3σ. Kare başına eşiği aşma olasılığı %0,13 (30 fps'te ~25 s'de bir); 0,02 = 2σ ile %2,3 (~1,5 s'de bir). Bu sayılar normal dağılım varsayımıyla hesap; gerçek gürültü Faz 2'de ölçülecek.
+- **Snap zamanı.** Plan 1e "genlik ~0 iken perde atlar" diyor. Tutma süresi (100 ms) içinde dönüşte snap yok, perde glide ile gider (tam seste snap duyulur bir perde sıçraması olurdu). Tutma bitip release başladıktan sonraki dönüşte snap + attack. Release kontrol hızında başlar: tutmanın dolduğu ilk karede (100–133 ms). Release yeni başlamışken dönülürse snap kısmi genlikte olur; senaryo segmenti 9 bunu dinletir. Gerekirse "release 3τ'yu geçmediyse snap yok" eşiği eklenir.
+- **İlk görülme** de snap'tir: başlangıç perdesinden glide olmaz.
+- **Limiter:** ±0,501'de sert kırpma (`np.clip`) ve sayaç. Geçersiz hedef (NaN, inf, Nyquist'e eşit veya üstü perde) veya sonlu olmayan çıkış → sessiz blok, genlik (ve bozuksa faz/perde) sıfırlanır, sayaç artar. Geçersiz hedef NumPy'ye girmeden yakalanır; NumPy uyarıları `warnings` modülünden, yani I/O'dan geçerdi.
+- **Denormal önlemi:** `|y0 − h| < 1e-12` ise `y0 = h`. 40 s sessizlikte kazanç tam 0'a oturuyor, alt-normal değer görülmüyor (test).
+- **Kare aralığı modeli:** %92 olasılıkla N(32, 1) ms, %8 olasılıkla U(44, 56) ms. Ortalama 33,4 ms (29,9 fps), p50 32, p95 ~48,5, maks 56 ms; Faz 0 DSHOW 640×480 sayılarına (29,9 fps, p50 32, p95 48, maks 54–61) üç istatistikle uyduruldu, sürücünün modeli değil.
+- **Gürültü** kontrol uzayında eklenir: perde σ cent / (1200·oktav), ses σ dB / (dB/u). Kareler arası bağımsız (beyaz); gerçek landmark gürültüsünün ilintili olup olmadığı Faz 2'de görülecek.
+
+**Çevrimdışı sonuçlar (bulutta hesaplandı; donanım ölçümü değil).** `python tools/render_offline.py tau-table`:
+
+| τ (ms) | fc (Hz) | 6 Hz korunan (formül / ölçülen) | 30 Hz kalan (formül / ölçülen) | 30 Hz basamaklı vibratoda ≥ 20 Hz içeriğin azalması |
+|---|---|---|---|---|
+| 10 | 15,92 | %93,6 / %93,6 | %46,9 / %46,9 | 7,5 dB |
+| 15 | 10,61 | %87,0 / %87,0 | %33,3 / %33,3 | 10,4 dB |
+| 20 | 7,96 | %79,8 / %79,8 | %25,6 / %25,6 | 12,6 dB |
+| 30 | 5,31 | %66,2 / %66,2 | %17,4 / %17,4 | 15,9 dB |
+
+`python tools/render_offline.py dead-zone` (60 s, el `u_v = 0`'da, σ 0,4 dB, tohum 7): ölü bölge 0 → 451 açılma (karelerin yarısı sesli), 0,02 → 33, 0,03 → 2.
+
+**Windows'ta yapılacaklar (A için):** `scripts\setup_venv.ps1` ile editable kurulum ve `check_env.py`; `python -m unittest discover -s tests -v`; `tools\render_offline.py scenario` WAV'ını hoparlörden ve kulaklıktan dinleme (τ 10/15/20/30, vibrato açık/kapalı, `--pessimistic`). Callback süresi, underflow ve yük testleri B'de.
 
 ---
 
@@ -323,7 +366,7 @@ Bununla:
 | 9 | Örnekleme hızı | Ses cihazının Windows varsayılan biçimi; WASAPI shared modda stream hızı bununla eşleşmeli. Faz 0 ölçümüyle kesinleşir |
 | 10 | Yumuşatma yöntemi | Düştü; yerine kapalı form (Düzeltme 1, Bölüm 3.4) |
 | 11 | Glide süresi | τ varsayılan 15 ms, ayarlanabilir; kesin değer simülasyonda kulakla |
-| 12 | Perde aralığı | 3 oktav (≈ 9 cent/px), ayarlanabilir |
+| 12 | Perde aralığı | 3 oktav (≈ 9 cent/px), ayarlanabilir; 2026-10-19: G3–G6 (196–1568 Hz) |
 | 13 | Ses eğrisi ve yönü | Taban −40 dB, el aşağı = sessiz; `u_v = 0` tam sessizlik |
 | 14 | Faz 1 tınısı | Yalnızca sinüs |
 | 15 | Fare arayüzü | OpenCV penceresi |
