@@ -6,9 +6,9 @@ Tasarım: [plan-faz2.md](plan-faz2.md). Kararlar: [kararlar.md](kararlar.md) "Fa
 | Araç | Ne yapar |
 |---|---|
 | `scripts/fetch_model.py` | MediaPipe el modelini `models\hand_landmarker.task`'a indirir, SHA-256'yı kontrol eder. Bir kez. |
-| `tools/hand_probe.py` | Kamera → MediaPipe (VIDEO, CPU, 2 el) → özellikler. Pencerede landmark'lar, PITCH/VOLUME ataması, fps, çıkarım süresi; kapanışta özet ve ham kayıt (`data\faz2\hands_*.npz/.json`). `--reanalyze` kayıtları kamerasız yeniden özetler. |
+| `tools/hand_probe.py` | Kamera → MediaPipe (VIDEO, CPU, 2 el) → özellikler. Pencerede landmark'lar, PITCH/VOLUME ataması, fps, çıkarım süresi; kapanışta özet ve ham kayıt (`data\faz2\hands_*.npz/.json`). `--reanalyze` kayıtları kamerasız yeniden özetler. PR B: `--scenario still|vibrato` kılavuzlu aşamalar (ekranda komut ve geri sayım) ve titreme / spektrum tabloları. |
 
-Bu rehberde şimdilik **Oturum 1 (O1, PR A)** var; O2–O4 (ölçüm senaryoları a–f) PR B ile eklenecek. Örnek çıktılardaki `…` yerleri senin ölçümünle dolacak; örnekler yalnız biçimi gösterir, rakam değildir.
+Bu rehberde **Oturum 1 (O1, PR A)** ve **Oturum 2 (O2, PR B: sabit el ve vibrato, senaryo a ve b)** var; O3–O4 (c–f) PR B'ye eklenecek. Örnek çıktılardaki `…` yerleri senin ölçümünle dolacak; örnekler yalnız biçimi gösterir, rakam değildir.
 
 ---
 
@@ -265,7 +265,127 @@ Ayrıca: `data\faz2\o1.txt` (konsol çıktıları) ve `data\faz2\hands_o1-*.json
 
 ---
 
-## 4. Bulutta doğrulananlar / Windows'ta test edilecekler
+## 4. Oturum 2 (O2, PR B): sabit el ve vibrato, toplam ~45 dk
+
+Ne ölçüyoruz: sağ elin (perde eli) kendiliğinden titremesi ve kasıtlı vibratosu, piksel ve cent olarak; avuç merkezi ile tek noktanın (9, 0, 8) farkı; el büyüklüğünün gürültüsü ([plan-faz2.md](plan-faz2.md) Bölüm 8 a ve b, hipotezler H1–H5). Ses yok.
+
+**Tüm aşamalarda iki el kadrajda**, çalar gibi: sağ el (ya da a0'da referans) sağ yarıda görevi yapar, sol el sol yarıda durur. Neden: iki el izlenirken MediaPipe avuç dedektörünü atlıyor (O1: çıkarım el sayısına göre değişti); Faz 3'te çalarken de iki el olacak, a0 ile gerçek el aşamaları grafiği aynı şekilde çalıştırsın.
+
+### 4.1 Dal, testler (~3 dk)
+
+```powershell
+cd C:\Users\Dell\sanal-theremin
+git fetch origin
+git switch faz2/tracking-measurements
+git pull
+.\.venv\Scripts\Activate.ps1
+python -m unittest discover -s tests
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$env:PYTHONIOENCODING = "utf-8"
+```
+
+**Beklenen:** `OK` (yeni testler: `test_scenario`, `test_jitter`). Yeni paket yok.
+
+### 4.2 Ortamı işaretlere göre kur, ışık ve el büyüklüğü (~7 dk)
+
+1. Laptop, kapak açısı, lamba, sandalye bant işaretlerine (2.2). Kapak üst kenarı masadan ~27 cm, kamera–el 55–60 cm (O1).
+2. Işık 2.1'deki gibi, perde kapalı, tavan ışığı O1'deki gibi. **Açık renk bir üst giy** (O1'de koyuydu; 2.1).
+3. Sürücü penceresi (2.4): **Low Light Compensation kapalı mı** bak (O1'de açık bulundu). **Power Line Frequency 60 Hz kalsın** (O3'te değiştireceğiz).
+4. Kısa kontrol:
+
+```powershell
+python -u tools\hand_probe.py --duration 30 --no-save
+```
+
+İki el çalma konumunda: `unique` **≥ 28 fps**, `CAMERA SLOW` yok. Sağ elin `size … px` değerini yaz (O1'de anlık 77,9 px). ±%10'dan çok farklıysa mesafe ya da yerleşim değişmiştir; işaretlere göre düzelt.
+
+### 4.3 Sabit referans (a0) hazırlığı (~5 dk)
+
+Eldiveni (2.5, Seçenek 2) çalma konumundaki sağ elin yerine sabitle. Sol elini sol yarıda, masaya değmeden tut; sağ elini kadrajdan çek.
+
+```powershell
+python -u tools\hand_probe.py --duration 30 --label o2-ref | Tee-Object -Append data\faz2\o2.txt
+```
+
+**Ölçüt: özetteki `roles : PITCH present` ≥ %95** ve iskelet eldivenin üstünde. Tutmuyorsa eldiveni hafif döndür (avuç tam kameraya), parmakları biraz aç, bir kez daha dene. Yine tutmuyorsa **referanssız devam**: 4.4'te `--stages a1,a2,aB` (H2 ölçülemez, el titremesi tahmini çıkmaz; şablona yaz).
+
+### 4.4 Senaryo a: sabit el (~9 dk)
+
+```powershell
+python -u tools\hand_probe.py --scenario still | Tee-Object -Append data\faz2\o2.txt
+```
+
+Referans yoksa: `python -u tools\hand_probe.py --scenario still --stages a1,a2,aB | Tee-Object -Append data\faz2\o2.txt`
+
+Akış:
+1. Pencere açılır, görüntünün üstünde bir şerit çıkar. Önce `WARM-UP` (2 s), sonra **`Press S to start`** ve `unique fps …` satırı. Satır yeşilse (≥ 28) **S**'ye bas. Kırmızıysa ışığı artır, yeşili bekle.
+2. Her aşamadan önce sarı **`GET READY  a0.1  5`** geri sayımı ve altında komut. Sayım bitince şerit yeşile döner: **`a0.1  30 s`** ve kalan süre. Komutu yap, süre bitene kadar sürdür.
+3. Bir şey bozulursa (hapşırık, el kadrajdan çıktı, masaya çarptın) **P**'ye bas. Aşama iptal edilir ve kırmızı **`HOLD`** görünür. Hazır olunca tekrar **P**'ye bas: aynı aşama baştan başlar, iptal edilen kayda girmez.
+4. Son aşamadan sonra pencere kendisi kapanır, konsol özeti yazar. **q / Esc** erken çıkar; tamamlanan aşamalar yine analiz edilir.
+
+| Aşama | Ne yap | Süre |
+|---|---|---|
+| a0.1–a0.3 | Referans sağ yarıda sabit. **Masaya dokunma**: laptop aynı masada, dokunuş kamerayı oynatır. Sol el sol yarıda, havada | 3 × 30 s (arada 5 s) |
+| a1.1–a1.3 | Referansı kaldır. Sağ el: dirsek masada, avuç kameraya, kıpırdatmadan tut. Dirseğini masaya bastırma. Sol el sol yarıda | 3 × 30 s (önce 15 s, arada 10 s dinlen) |
+| a2.1–a2.3 | Sağ el çalma duruşunda, dirsek havada, kıpırdatmadan tut. Sol el sol yarıda | 3 × 30 s (arada 10 s dinlen) |
+| aB | Sağ eli yavaşça kameraya yaklaştır ve geri götür, iki kez (tam erişim aralığın; el büyüklüğünün cent ölçeği buradan çıkar) | 10 s |
+
+a1.1'den önceki sayım 15 s: referansı kaldırmak için. Yetmezse sarı sayım sırasında **P**'ye bas (sayımda P hiçbir aşamayı iptal etmez), kaldır, sonra **P**.
+
+**Pencereye tıklama ve pencereyi sürükleme** (Windows'ta UI thread'i durur; o1-check'te `frame->shown` 1795 karenin 1582'sinde vardı). Klavye için pencere zaten odakta. UI donmaları artık kayda giriyor ve özette sayılıyor.
+
+### 4.5 Senaryo b: vibrato (~3 dk)
+
+```powershell
+python -u tools\hand_probe.py --scenario vibrato | Tee-Object -Append data\faz2\o2.txt
+```
+
+3 tur, her turda `b1.vib` 10 s ve `b1.steady` 10 s. **vib:** sağ el çalma duruşunda, theremin vibratosu gibi küçük ve hızlı sağa-sola salınım (bilekten ya da parmaklardan, ~1–2 cm). Hedef frekans yok, nasıl geliyorsa öyle; ölçülen frekans kaydedilir. **steady:** aynı yerde kıpırdatmadan tut. Sol el sol yarıda.
+
+### 4.6 Özeti okuma
+
+O1'deki satırlara (3.6) ek olarak:
+
+| Satır | Anlamı |
+|---|---|
+| `validity (S9)` | `VALID`: çalıştırma boyunca benzersiz fps ≥ 28 ve kamera uyarısı 0 s. `INVALID` ise o çalıştırma ölçüm sayılmaz; ışığı düzeltip tekrarla |
+| `UI loop` / `UI stalls` | UI döngüsünün tur aralıkları; 100 ms'den uzun donmalar, toplamı, en uzunu; gösterilmeyen kareler ve kaçının bir donma sırasında olduğu |
+| `Scenario stages` tablosu | Aşama başına: kare sayısı, fps, PITCH elinin tespit oranı, en uzun boşluk; avuç merkezi x / y, 9 x ve el büyüklüğünün σ_hf'si (px), avuç x'in 8–12 Hz rms'i (px), parlaklık σ'sı. Her aşamanın ilk 1 s'i dışarıda |
+| `NOTE: detection …` | Tespit < %95 ya da boşluk > 200 ms: boşluklar doğrusal ara değerlemeyle köprülendi, o aşamaya dikkat |
+| `Scenario a` | Tür başına (a0, a1, a2) tekrarların ortalaması, en az … en çok, yayılım. Cent: 400 px bölge (9 cent/px) / 320 px (11,25 cent/px). `single / palm`: tek noktanın avuç merkezine oranı (√5 = 2,24). El büyüklüğü: px, %, cent (aB aralığıyla). `hand tremor`: √(σ² − σ_a0²) |
+| `H1 … H4` | Hipotezin rakamı ve evet/hayır; `-` = ölçülemedi. Desteklendi mi kararı senin |
+| `Scenario b` | Tur başına: avuç x'in 3–9 Hz'deki tepesi (Hz), genliği A (cent), aynı turun steady kısmına göre dB; 9 noktası ve oranı; el büyüklüğünde vibrato görünüyor mu (dB). `H5`: tepe 4–7 Hz ve ≥ +10 dB |
+
+σ_hf: 1 s'lik kayan ortalama çıkarıldıktan sonraki σ (~1 Hz üstü titreme). `raw`: doğrusal eğilim çıkarılmış ham σ (yavaş kayma dahil).
+
+Analiz değişirse ölçümü tekrarlamayız:
+
+```powershell
+python tools\hand_probe.py --reanalyze data\faz2\hands_still_*.npz data\faz2\hands_vibrato_*.npz
+```
+
+### 4.7 Cevap şablonu (O2)
+
+```
+O2 — tarih/saat: …  prizde: evet/hayır  güç modu: …  ekran ölçekleme: %…
+Ortam: lamba: …  perde kapalı: evet/hayır  tavan ışığı: açık/kapalı  üst rengi: …  yerleşim işaretlere göre: evet/hayır
+Sürücü: Low Light Compensation: kapalı/açıktı (kapattım)  Power Line Frequency: 60 Hz/…
+4.1 testler: OK/hata (…)
+4.2 unique fps (iki el çalma konumunda): …  CAMERA SLOW: evet/hayır  sağ el size: … px  kamera–el: … cm
+4.3 referans: eldiven/yok  PITCH present: … %  iskelet üstünde: evet/hayır
+4.4 senaryo a: tamamlandı: evet/hayır  P ile tekrarlanan aşamalar: … (neden: …)  validity: VALID/INVALID
+4.4 masaya / laptopa dokundum: evet/hayır (hangi aşama: …)  pencereye tıkladım: evet/hayır
+4.5 senaryo b: tamamlandı: evet/hayır  validity: VALID/INVALID  vibrato nasıldı: bilek/parmak, genişlik ~… cm
+Not: …
+```
+
+Ayrıca: `data\faz2\o2.txt` ve `data\faz2\hands_o2-ref_*.json`, `hands_still_*.json`, `hands_vibrato_*.json` (görüntü içermez; `.npz`'leri kendi analizin için sende kalsın, gerekirse isterim).
+
+---
+
+## 5. Bulutta doğrulananlar / Windows'ta test edilecekler
 
 - **Bulutta (kamera ve ekran yok; ölçüm değil):** özellik hesabı (avuç merkezi, tek nokta, el büyüklüğü, ekran yarısı ataması, px → cent; bağımsız gürültüde √5, ortak gürültüde 1 kazanç); kamera thread'i sahte capture ve sahte saatle (ayar sırası, kopya kare, ısınma, uyarı, okuma hataları); zaman damgası; kayıt ve `--reanalyze`; GIL nabzı; model indirme ve hash; gerçek MediaPipe (VIDEO, IMAGE, LIVE_STREAM) boş ve örnek görüntülerde; çıkarımın GIL'i bıraktığı (nabız gecikmesi çıkarım içinde de ~0,1–0,6 ms); sahte kamera + sanal ekranla `hand_probe` uçtan uca (pencere, overlay, özet, kare kaydı); kayıtlı karelerde üç modun karşılaştırması.
+- **Bulutta (PR B, ölçüm değil):** senaryo durum makinesi (S, P, iptal ve tekrar, UI donmasında planlanan aşama sınırları); titreme analizi bilinen gürültü, sinüs ve boşluklu sentetik kayıtlarla (σ_hf, Welch genliği, oran, cent, aB aralığı, vibrato tepe / genlik / dB, H1–H5 kontrolleri); UI donması ve gösterilmeyen kareler; sahte kamera + sanal ekranla `--scenario still` ve `--scenario vibrato` uçtan uca (şerit, geri sayım, özet).
+- **Windows'ta test edilecek (O2):** şeridin okunurluğu ve S / P tuşları, gerçek elde tespit ve boşluklar, eldivenin tespiti, gerçek titreme ve vibrato rakamları.
 - **Windows'ta test edilecek (O1):** kameranın açılması ve okunan ayarlar, gerçek fps ve kopya kare, pencerenin ekrana sığması (%125), overlay'in ellerle örtüşmesi, etiketin doğruluğu (aynalanmış görüntüde sağ el `Right` mı), çıkarım ve diğer aşama süreleri, nabzın maliyeti ve GIL, sabit referansın tespiti.

@@ -61,8 +61,12 @@ def still_stages(kinds=("a0", "a1", "a2", "aB"), reps: int = 3, seconds: float =
             out.append(Stage("aB", "aB", 10.0, _TEXT["aB"], 8.0))
             continue
         for r in range(1, reps + 1):
-            # a0 repeats back to back (nothing moves); real hands rest 10 s.
-            pause = 5.0 if (r == 1 or kind == "a0") else 10.0
+            # a0 repeats back to back (nothing moves); real hands rest 10 s;
+            # the first real-hand stage after a0 leaves 15 s to take the reference away.
+            if r == 1:
+                pause = 15.0 if out and out[-1].kind == "a0" else 5.0
+            else:
+                pause = 5.0 if kind == "a0" else 10.0
             out.append(Stage(f"{kind}.{r}", kind, seconds, _TEXT[kind], pause))
     return out
 
