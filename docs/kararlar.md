@@ -214,3 +214,29 @@ Kaynak: Emir'in Oturum 3 sonuçları ve değerlendirmesi (2026-10-25). Ölçüml
 | - | Ayrı ses süreci tetikleyicisi | **Devreye girmedi.** Tek süreç + switchinterval 1 ms kalıyor. Tetikleyici (kayıp blok > 3 ya da duyulur tekleme) Faz 3'te MediaPipe yüküyle yeniden sınanacak ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6). |
 | - | Kayıp blok eşiği | **3 blok kalıyor.** Gerekçe (Emir): taban yönteminin gürültüsü kayıpsız 10 çalıştırmada −0,1 … +0,4; 3, tek ve duyulmayan bir kesintiye pay bırakıyor. Faz 3'te gerçek yükle yeniden konuşulacak. |
 | - | Ses parametreleri, ön seçim | **Glide 15 ms, attack 10 ms, release 40 ms** (Faz 1'in sonucu; dayanak "Faz 1-C Oturum 2 kararları"). Kesin değerler Faz 4'te One Euro ile. |
+
+## 2026-10-25 — Faz 2 planı kararları
+
+Kaynak: Emir'in Faz 2 plan onayı ve düzeltmeleri (2026-10-25). Plan: [plan-faz2.md](plan-faz2.md); rehber: [faz2.md](faz2.md).
+
+| # | Konu | Karar |
+|---|---|---|
+| S1 | Takip modu | **VIDEO**, ayrı takip thread'inde; en son kare politikası bizde, atlanan kare sayılır. LIVE_STREAM ve IMAGE yalnız kayıtlı karelerde karşılaştırma için. |
+| S2 | Ayna | Kare **çıkarımdan önce yatay çevrilir** (selfie görünümü). |
+| S3 | Sessiz AudioEngine (Emir'in madde 6'sı) | **Evet**, B'de f ölçümü (10 dk, aynı süreç, genlik 0). **GIL nabzı f'de kapalı** (düzeltme 1). |
+| S4 | Sabit referans | Kameranın önüne sabitlenmiş **basılı el fotoğrafı**; yazıcı yoksa doldurulmuş eldiven / maket el, sabit bir desteğe bağlı (düzeltme 5). Hangisinin tespit edildiği O1'de kontrol edilir. |
+| S5 | Tek nokta | **9 (orta parmak MCP)** ana; 0 ve 8 ek. |
+| S6 | Titreme tanımı | **1 s kayan ortalama çıkarıldıktan sonra σ** (σ_hf); ham σ ve spektrum yanında. |
+| S7 | PR bölmesi | **2 PR:** A `faz2/hand-tracking`, B `faz2/tracking-measurements`. |
+| S8 | Kontrol bölgesi | **Faz 3'e bırakıldı.** Faz 2 iki bölgeyle raporlar: 400 px (genişliğin 0,625'i, 9 cent/px) ve 320 px (0,5, 11,25 cent/px). |
+| S9 | Geçerlilik | Çalıştırma boyunca **benzersiz fps ≥ 28** ve kamera uyarısı yok. |
+| S10 | Kare kaydı + çevrimdışı tekrar | **Evet**, A'da. |
+| S11 | Pozlama değerleri | **auto, −6, −7**; şebeke titremesi kontrolüyle (düzeltme 2). |
+| S12 | Karar kuralları | 720p (a2 titremesi ≥ %20 az, fps ≥ 28, ≤ +5 ms) ve sabit pozlama (tespit ≥ %99, titreme ≤ 1,2×) **başlangıç önerisi**. Tekrarlar arası yayılım %20'den büyük çıkarsa ya da sonuç sınırdaysa karar rakamlarla yeniden konuşulur. |
+| S13 | Model indirme | Ayrı komut: `python scripts/fetch_model.py` (sürümlü URL, SHA-256). |
+| 1 | GIL nabzı | Nabız ses callback'iyle GIL için yarışır: **f'de kapalı** (orada callback aralıkları ve LOST GIL göstergesi), diğer çalıştırmalarda açık. Nabzın kendi maliyeti bir kez ölçülür (nabızlı / nabızsız çıkarım süresi; `--gil-pulse ab`, O1). |
+| 2 | Şebeke titremesi | Türkiye 50 Hz, lambalar 100 Hz titrer; −6 (~15,6 ms) ve −7 (~7,8 ms) 10 ms'nin katı değil. d'de **kare parlaklığı dizisinin spektrumu** ve otomatik pozlamaya göre farkı raporlanır. Lamba tipi (LED / floresan / akkor / gün ışığı) cevap şablonunda. Sürücü penceresinde Power Line Frequency ayarı varsa **değeri okunur ve kaydedilir, değiştirilmez**. |
+| 3 | Arka plan | Kamera laptopun dahili kamerası ve Emir'e bakıyor; beyaz arka plan uygulanamaz. Yöntem: önden yaygın ışık, açık renk üst, arka duvarın aydınlatılması, arkada pencere yok / perde kapalı; her oturum başında 30 s kontrol. **Geçerlilik kuralı (benzersiz fps ≥ 28) aynen kalır.** |
+| 4 | Sabit yerleşim | Laptop kapağının açısı, masadaki yeri ve el–kamera mesafesi oturumlar arasında aynı: rehberde bantla işaretleme adımı; cevap şablonunda mesafe ve referans el büyüklüğü satırı. |
+| 5 | Yazıcı yoksa | Rehber yedek yöntemi (doldurulmuş eldiven / maket el, sabit desteğe bağlı) adım adım anlatır; O1'de hangisinin tespit edildiği kontrol edilir. |
+| 6 | Kare kayıtları | `--save-frames` kayıtları yüzü ve odayı içerir: **buluta yükleme isteğe bağlı, rehberde varsayılan "yükleme"**. |

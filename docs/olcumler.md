@@ -436,7 +436,19 @@ Değerlendirme (Emir):
 
 ## Faz 2 — El takibi
 
-(Faz 2'de doldurulacak: fps, çıkarım süresi, avuç merkezi ve tek nokta titremesi ayrı ayrı, 6 Hz vibratonun landmark'lara ulaşıp ulaşmadığı.)
+Plan: [plan-faz2.md](plan-faz2.md); rehber: [faz2.md](faz2.md). Geçerlilik: çalıştırma boyunca benzersiz fps ≥ 28 ve kamera uyarısı 0 s ([kararlar.md](kararlar.md) "Faz 2 planı kararları", S9).
+
+### Ölçüm koşulları (oturum başına bir satır)
+
+| Oturum | Tarih | Lamba tipi | Power Line Frequency | Kapak üst kenarı (cm) | Kamera–el (cm) | Referans el büyüklüğü (px) | Parlaklık ort. | Not |
+|---|---|---|---|---|---|---|---|---|
+| O1 | | | | | | | | |
+
+### O1 — kurulum, serbest çalıştırma, GIL nabzı (`tools/hand_probe.py`, PR A)
+
+(Emir'in O1 sonuçlarıyla doldurulacak: benzersiz fps, aşama süreleri, el sayısına göre çıkarım, etiket kontrolü, nabız içi/dışı gecikme, nabızlı/nabızsız çıkarım, sabit referansın tespit oranı.)
+
+Sonraki ölçümler (O2–O4, PR B): avuç merkezi ve tek nokta titremesi ayrı ayrı, el büyüklüğü, vibrato, 720p, pozlama, el kaybı ve etiket, sessiz ses motoruyla LOST.
 
 ## Ubuntu 24.04 karşılaştırması
 
