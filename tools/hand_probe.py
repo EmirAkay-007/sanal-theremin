@@ -1,4 +1,4 @@
-"""Hand probe (Phase 2 A): live hand tracking with overlay, stage timestamps and a raw record.
+"""Hand probe (Phase 2): live hand tracking with overlay, stage timestamps and a raw record.
 
 No sound. Camera -> MediaPipe HandLandmarker (Tasks API, VIDEO mode, CPU,
 two hands) -> features (palm centre, single points, hand size, roles by
@@ -19,6 +19,12 @@ the camera thread.
 
 Modes:
   live (default)    camera; q or Esc quits, or --duration seconds.
+  --scenario NAME   live, guided (Phase 2 B): still (a0, a1, a2, aB) or
+                    vibrato (b). After the warm-up S starts it; every stage
+                    has a get-ready countdown and its instruction on screen;
+                    P holds (a running stage is aborted and repeated). The
+                    run ends after the last stage; the summary adds the
+                    jitter / spectrum tables (theremin.jitter).
   --save-frames     live, and every unique raw frame goes to a JPEG folder
                     (a writer thread; the timing of such a run is not a
                     measurement). The frames show your face and your room:
@@ -29,11 +35,19 @@ Modes:
   --reanalyze       print the summary of saved runs again (.npz + .json).
 
 Records: data/faz2/hands_<label>_<timestamp>.npz / .json (theremin.handrec).
-Window text is English and ASCII only; keys: q / Esc.
+Window text is English and ASCII only; keys: q / Esc, S, P.
+
+The UI thread also records when each of its loop turns ended (ui_t): a gap
+longer than hand_analysis.UI_STALL_S is a UI stall (on Windows the thread
+stops while the window is dragged or held), and frames processed during a
+stall are never shown.
 
 Examples (Windows PowerShell, repository root, venv active):
   python -u tools\\hand_probe.py
   python -u tools\\hand_probe.py --duration 120 --gil-pulse ab --label o1
+  python -u tools\\hand_probe.py --scenario still --gil-pulse on
+  python -u tools\\hand_probe.py --scenario still --stages a1,a2,aB
+  python -u tools\\hand_probe.py --scenario vibrato
   python -u tools\\hand_probe.py --duration 20 --save-frames
   python tools\\hand_probe.py --replay-frames data\\faz2\\frames_<timestamp>
   python tools\\hand_probe.py --reanalyze data\\faz2\\hands_*.npz
@@ -57,6 +71,7 @@ import numpy as np
 
 from theremin import camera as camera_mod
 from theremin import desktop, features, gilpulse, hand_analysis, handrec, model, tracking
+from theremin import scenario as scenario_mod
 from theremin.camera import CameraConfig, CameraSource
 from theremin.gilpulse import GilPulse, PulseSchedule
 from theremin.handrec import HandRecorder
@@ -64,7 +79,7 @@ from theremin.mapping import PitchMap
 from theremin import notes
 from theremin.tracking import HandTracker, TimestampMapper, TrackerConfig
 
-TOOL_VERSION = "faz2-a-2"
+TOOL_VERSION = "faz2-b-1"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = REPO_ROOT / "data" / "faz2"
 WINDOW = "Hand probe"
@@ -73,6 +88,7 @@ UI_IDLE_MS = 5
 PANEL_REFRESH_S = 0.1
 RECENT_S = 2.0
 MAX_DURATION_S = 600.0          # record capacity when --duration 0 (until q)
+SCENARIO_SLACK_S = 600.0        # scenario: record room for holds, repeats and the wait before S
 SAVE_QUEUE = 120
 JPEG_QUALITY = 95
 
@@ -112,7 +128,15 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--gil-pulse", choices=gilpulse.MODES, default="on",
                    help="GIL pulse: on (default), off, ab (on/off every --pulse-period s)")
     p.add_argument("--pulse-period", type=float, default=gilpulse.AB_PERIOD_S)
-    p.add_argument("--label", default="free", help="name part of the record files")
+    p.add_argument("--scenario", choices=("free",) + tuple(scenario_mod.SCENARIO_KINDS), default="free",
+                   help="guided stages (Phase 2 B): still = a0 a1 a2 aB, vibrato = b; free = no stages")
+    p.add_argument("--stages", default=None,
+                   help="still only: comma-separated kinds to run, e.g. a1,a2,aB (default all)")
+    p.add_argument("--reps", type=int, default=3,
+                   help="repetitions of a0 / a1 / a2, rounds of b (default 3)")
+    p.add_argument("--stage-seconds", type=float, default=None,
+                   help="override the stage length (quick trial only; measurements use the defaults)")
+    p.add_argument("--label", default=None, help="name part of the record files (default: the scenario)")
     p.add_argument("--out", type=Path, default=DEFAULT_OUT)
     p.add_argument("--no-save", action="store_true", help="do not write the record")
     p.add_argument("--save-frames", nargs="?", const="", default=None, metavar="DIR",
@@ -124,6 +148,22 @@ def parse_args(argv=None) -> argparse.Namespace:
     args = p.parse_args(argv)
     if args.duration < 0:
         p.error("--duration must be >= 0")
+    if args.reps < 1:
+        p.error("--reps must be >= 1")
+    args.stage_list = None
+    if args.scenario != "free":
+        kinds = None
+        if args.stages:
+            kinds = tuple(k.strip() for k in args.stages.split(",") if k.strip())
+            bad = [k for k in kinds if k not in scenario_mod.SCENARIO_KINDS[args.scenario]]
+            if args.scenario != "still" or bad or not kinds:
+                p.error(f"--stages: only with --scenario still, kinds from "
+                        f"{scenario_mod.SCENARIO_KINDS['still']}")
+        args.stage_list = scenario_mod.build(args.scenario, kinds, args.reps, args.stage_seconds)
+    elif args.stages:
+        p.error("--stages needs --scenario still")
+    if args.label is None:
+        args.label = args.scenario
     if args.pulse_period <= 0:
         p.error("--pulse-period must be positive")
     modes = [m.strip() for m in args.running_mode.split(",") if m.strip()]
@@ -250,6 +290,27 @@ class FrameSaver(threading.Thread):
         self.join()
 
 
+# --- UI loop times ------------------------------------------------------------------
+
+class UiTimes:
+    """End time of every UI loop turn (preallocated; written by the UI thread only)."""
+
+    def __init__(self, capacity: int) -> None:
+        self.t = np.full(capacity, math.nan)
+        self.n = 0
+        self.dropped = 0
+
+    def mark(self, t: float) -> None:
+        if self.n < self.t.size:
+            self.t[self.n] = t
+            self.n += 1
+        else:
+            self.dropped += 1
+
+    def array(self) -> np.ndarray:
+        return self.t[:self.n].copy()
+
+
 # --- drawing -----------------------------------------------------------------------
 
 def display_scale(size: tuple[int, int], area) -> float:
@@ -312,6 +373,17 @@ class Painter:
             wx, wy = pts[features.WRIST]
             self.text(tag, max(2, wx - 60), min(self.ih - 6, wy + 22), color, 0.5, 1)
 
+    def banner(self, big: tuple[str, tuple] | None, lines: list[tuple[str, tuple]]) -> None:
+        """Scenario status over the top of the image: one big line, then small ones."""
+        h = 44 + 20 * len(lines)
+        self.canvas[:h, :self.iw] = BG
+        if big:
+            self.text(big[0], 10, 32, big[1], 0.85, 2)
+        y = 58
+        for s, color in lines:
+            self.text(s, 10, y, color, 0.5, 1)
+            y += 20
+
     def panel(self, lines: list[tuple[str, tuple]]) -> None:
         x = self.iw + 14
         self.canvas[:, self.iw:] = BG
@@ -363,43 +435,84 @@ def panel_lines(live: LiveResult | None, cam: CameraSource, tracker_info: dict, 
     return lines
 
 
+def scenario_banner(st: scenario_mod.Status | None, total: int, elapsed: float, cam: CameraSource,
+                    chars: int) -> tuple[tuple[str, tuple] | None, list]:
+    """(big line, small lines) for the scenario banner; English, ASCII."""
+    if st is None:
+        return None, []
+    if st.phase == "wait":
+        fps, _ = cam.monitor.snapshot
+        if elapsed < 0:
+            return ("WARM-UP", DIM), [("wait for the camera to settle", DIM)]
+        ok = fps >= hand_analysis.VALID_MIN_FPS
+        return (("Press S to start", GREEN if ok else YELLOW),
+                [(f"unique fps {fps:.1f} (needs >= {hand_analysis.VALID_MIN_FPS:g})", GREEN if ok else RED),
+                 (f"{total} stages; P holds, q quits", DIM)])
+    if st.phase == "done":
+        return ("DONE", GREEN), [("summary in the console", DIM)]
+    stage = st.stage
+    small = [(line, TEXT) for line in scenario_mod.wrap(stage.text, chars)]
+    head = f"{st.index + 1}/{total}"
+    if st.phase == "hold":
+        return (f"HOLD  next {stage.name}", RED), [("press P to continue", RED)] + small
+    if st.phase == "pause":
+        return (f"GET READY  {stage.name}  {math.ceil(st.remaining_s):.0f}", YELLOW), \
+            [(f"stage {head}, {stage.duration_s:.0f} s", DIM)] + small
+    return (f"{stage.name}  {math.ceil(st.remaining_s):.0f} s", GREEN), [(f"stage {head}", DIM)] + small
+
+
 # --- live run ------------------------------------------------------------------------
 
 def run_ui(cv2, painter: Painter, cam: CameraSource, loop: TrackerLoop, recorder: HandRecorder,
-           tracker_info: dict, pulse_mode: str, duration: float, area) -> str:
+           tracker_info: dict, pulse_mode: str, duration: float, area,
+           runner: scenario_mod.Runner | None = None, ui_times: UiTimes | None = None) -> str:
     cv2.namedWindow(WINDOW, cv2.WINDOW_AUTOSIZE)
     if area is not None:
         cv2.moveWindow(WINDOW, area[0] + 8, area[1] + 8)
     shown = -1
     t_panel = 0.0
     reason = "duration"
+    chars = max(20, int(painter.iw / 9))
     while True:
         now = time.perf_counter()
         if cam.t_first is not None:
             elapsed = now - cam.t_first - cam.warmup_s
-            if duration > 0 and elapsed >= duration:
+            if runner is None and duration > 0 and elapsed >= duration:
                 break
         else:
             elapsed = -cam.warmup_s
         if cam.error or loop.error or (not cam.is_alive()):
             reason = f"stopped: {cam.error or loop.error or 'camera thread ended'}"
             break
+        status = runner.update(now) if runner is not None else None
+        if status is not None and status.phase == "done":
+            reason = "scenario done"
+            break
         live = loop.latest
         new = live is not None and live.seq != shown
         if new or now - t_panel >= PANEL_REFRESH_S:
             if new:
                 painter.frame(live)
+            if runner is not None:
+                painter.banner(*scenario_banner(status, len(runner.stages), elapsed, cam, chars))
             painter.panel(panel_lines(live, cam, tracker_info, pulse_mode, elapsed, duration,
                                       painter.pitch_map, painter.w))
             cv2.imshow(WINDOW, painter.canvas)
             t_panel = now
         key = cv2.waitKeyEx(1 if new else UI_IDLE_MS)
+        t_key = time.perf_counter()
+        if ui_times is not None:
+            ui_times.mark(t_key)
         if new:
-            recorder.shown(live.seq, time.perf_counter())
+            recorder.shown(live.seq, t_key)
             shown = live.seq
         if key in (ord("q"), ord("Q"), 27):
             reason = "key"
             break
+        if runner is not None and key in (ord("s"), ord("S")) and elapsed >= 0:
+            runner.start(t_key)
+        if runner is not None and key in (ord("p"), ord("P")):
+            runner.toggle_hold(t_key)
         try:
             if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
                 reason = "window closed"
@@ -438,9 +551,17 @@ def live_main(args) -> int:
     size = (int(cam_info["settings_before"]["FRAME_WIDTH"]) or w,
             int(cam_info["settings_before"]["FRAME_HEIGHT"]) or h)
 
-    run_s = args.duration if args.duration > 0 else MAX_DURATION_S
+    runner = None
+    if args.stage_list:
+        # Room for the stages, holds and repeats, and the time before S.
+        run_s = scenario_mod.total_s(args.stage_list) + SCENARIO_SLACK_S
+    else:
+        run_s = args.duration if args.duration > 0 else MAX_DURATION_S
     capacity = int((run_s + args.warmup + 5.0) * max(args.fps, 30.0) * 1.5)
     recorder = HandRecorder(capacity)
+    if args.stage_list:
+        runner = scenario_mod.Runner(args.stage_list, recorder.event)
+    ui_times = UiTimes(int((run_s + args.warmup + 5.0) * 1000 / UI_IDLE_MS))
     stamp = time.strftime("%Y%m%d-%H%M%S")
     t0 = time.perf_counter()
     saver = None
@@ -461,7 +582,10 @@ def live_main(args) -> int:
 
     with desktop.timer_resolution_1ms() as timer:
         print(f"Timer resolution: timeBeginPeriod(1) -> {timer}. GIL pulse: {args.gil_pulse}. "
-              f"Warm-up {args.warmup:g} s, then {'until q' if args.duration == 0 else f'{args.duration:g} s'}.",
+              f"Warm-up {args.warmup:g} s, then "
+              + (f"scenario {args.scenario}: {len(args.stage_list)} stages, "
+                 f"~{scenario_mod.total_s(args.stage_list) / 60:.1f} min after S" if args.stage_list
+                 else ('until q' if args.duration == 0 else f'{args.duration:g} s')) + ".",
               flush=True)
         if saver:
             saver.start()
@@ -470,7 +594,8 @@ def live_main(args) -> int:
         pulse.start()
         reason = "error"
         try:
-            reason = run_ui(cv2, painter, cam, loop, recorder, tinfo, args.gil_pulse, args.duration, area)
+            reason = run_ui(cv2, painter, cam, loop, recorder, tinfo, args.gil_pulse, args.duration, area,
+                            runner, ui_times)
         except KeyboardInterrupt:
             reason = "Ctrl+C"
         finally:
@@ -507,7 +632,13 @@ def live_main(args) -> int:
         "display_scale": painter.scale, "platform": sys.platform, "python": sys.version.split()[0],
         "opencv": cv2.__version__, "events": recorder.events,
         "region_fractions": list(features.REGION_FRACTIONS),
+        "ui_times_dropped": ui_times.dropped,
     }
+    arrays["ui_t"] = ui_times.array()
+    if runner is not None:
+        meta["scenario"] = {"name": args.scenario, "stages": [list(st) for st in runner.stages],
+                            "settle_s": scenario_mod.SETTLE_S, "completed": runner.completed,
+                            "aborted": runner.aborted}
     summary = hand_analysis.summarize(arrays, meta, (pt, pl), schedule)
     print(hand_analysis.format_summary(summary, meta), flush=True)
     if changed:

@@ -19,6 +19,11 @@ Definitions:
                  t_inf1, frame -> result = t_feat - frame time, frame -> shown
                  = t_shown - frame time
   pulse inside   a GIL pulse whose sleep window overlaps an inference
+  UI stall       a gap longer than UI_STALL_S between two UI loop turns
+                 (ui_t); frames processed and never shown are counted, and
+                 how many of them fall inside a stall
+  valid (S9)     unique fps >= VALID_MIN_FPS over the run and no camera
+                 warning; scenario stages: theremin.jitter
 """
 
 from __future__ import annotations
@@ -27,7 +32,10 @@ import math
 
 import numpy as np
 
-from theremin import camera, features
+from theremin import camera, features, jitter
+
+VALID_MIN_FPS = 28.0      # S9 (docs/kararlar.md): normal 28.8-29.9, broken 15-20 fps
+UI_STALL_S = 0.1          # 3 frames; the UI loop turns every ~5 ms
 
 
 def pct(x, q) -> float:
@@ -167,6 +175,27 @@ def pulse_summary(pulse_t: np.ndarray, pulse_late: np.ndarray, a: dict, schedule
     return out
 
 
+def ui_summary(ui_t: np.ndarray, a: dict, stall_s: float = UI_STALL_S) -> dict:
+    """UI loop gaps, stalls and the processed frames that were never shown."""
+    t = np.sort(ui_t[np.isfinite(ui_t)])
+    gaps = np.diff(t)
+    stall = gaps > stall_s
+    starts, ends = t[:-1][stall], t[1:][stall]
+    keep = a["processed"] & ~a["warmup"]
+    unshown = keep & ~np.isfinite(a["t_shown"])
+    # A frame is lost to a stall if its result was ready while the UI was stuck.
+    tf = a["t_feat"][unshown]
+    k = np.searchsorted(starts, tf) - 1
+    in_stall = (k >= 0) & (tf < ends[np.clip(k, 0, None)]) if starts.size else np.zeros(tf.size, bool)
+    return {
+        "turns": int(t.size), "gap": dist_ms(gaps),
+        "stalls": int(stall.sum()), "stall_total_s": float((ends - starts).sum()),
+        "stall_max_ms": float((ends - starts).max() * 1000.0) if starts.size else 0.0,
+        "processed": int(keep.sum()), "unshown": int(unshown.sum()),
+        "unshown_in_stalls": int(in_stall.sum()),
+    }
+
+
 def summarize(a: dict, meta: dict, pulse=None, schedule=None) -> dict:
     key = frame_key(meta)
     t_end = float(np.nanmax(a[key])) if np.isfinite(a[key]).any() else 0.0
@@ -176,6 +205,14 @@ def summarize(a: dict, meta: dict, pulse=None, schedule=None) -> dict:
         "detection": detection_summary(a),
     }
     out["camera"]["warning_s"] = warning_seconds(meta.get("events", []), t_end)
+    c = out["camera"]
+    c["valid"] = bool(c["unique_fps"] >= VALID_MIN_FPS and c["warning_s"] == 0.0)
+    if "ui_t" in a and a["ui_t"].size >= 2:
+        out["ui"] = ui_summary(a["ui_t"], a)
+    if meta.get("scenario"):
+        sc = jitter.analyze(a, meta, key)
+        if sc is not None:
+            out["scenario"] = sc
     if pulse is not None and schedule is not None and schedule.mode != "off":
         out["pulse"] = pulse_summary(pulse[0], pulse[1], a, schedule)
     return out
@@ -200,6 +237,9 @@ def format_summary(s: dict, meta: dict) -> str:
     lines.append(f"  camera warning: {c['warning_s']:.1f} s on during the run; whole run "
                  f"{'BELOW' if warn else 'within'} the thresholds (unique fps >= {camera.WARN_MIN_FPS:g}, "
                  f"p50 <= {camera.WARN_MAX_P50_MS:g} ms)")
+    if "valid" in c:
+        lines.append(f"  validity (S9) : {'VALID' if c['valid'] else 'INVALID'} (unique fps >= "
+                     f"{VALID_MIN_FPS:g} and camera warning 0 s)")
     lines.append(f"  brightness    : mean {c['brightness_mean']:.1f}, min {c['brightness_min']:.1f}, "
                  f"max {c['brightness_max']:.1f} (0-255)")
     lines.append(f"  processed     : {t['processed']}, skipped (newer frame arrived) {t['skipped']}, "
@@ -221,6 +261,12 @@ def format_summary(s: dict, meta: dict) -> str:
     lines.append(f"  roles         : PITCH present {d['pitch_present'] * 100:.1f} %, VOLUME present "
                  f"{d['volume_present'] * 100:.1f} %, same-half frames {d['conflict_frames']}, "
                  f"label != role {d['label_role_disagree_hands']} of {d['hands_seen']} hands")
+    u = s.get("ui")
+    if u:
+        lines.append(f"  UI loop       : {u['turns']} turns, gap {_d(u['gap'])}")
+        lines.append(f"  UI stalls     : {u['stalls']} > {UI_STALL_S * 1000:.0f} ms, total {u['stall_total_s']:.2f} s, "
+                     f"longest {u['stall_max_ms']:.0f} ms; frames not shown {u['unshown']} of {u['processed']}, "
+                     f"{u['unshown_in_stalls']} of them during a stall")
     p = s.get("pulse")
     if p:
         lines.append(f"  GIL pulse ({p['mode']}): {p['n']} wake-ups")
@@ -231,4 +277,6 @@ def format_summary(s: dict, meta: dict) -> str:
         if "inference_pulse_on" in p:
             lines.append(f"    inference, pulse on : {_d(p['inference_pulse_on'])}")
             lines.append(f"    inference, pulse off: {_d(p['inference_pulse_off'])}")
+    if s.get("scenario"):
+        lines.append(jitter.format_scenario(s["scenario"]))
     return "\n".join(lines)

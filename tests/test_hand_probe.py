@@ -107,6 +107,21 @@ class ArgsTest(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     hp.parse_args(bad)
 
+    def test_scenario_options(self):
+        a = hp.parse_args(["--scenario", "still", "--stages", "a1,a2,aB"])
+        self.assertEqual(a.label, "still")
+        self.assertEqual([st.kind for st in a.stage_list], ["a1"] * 3 + ["a2"] * 3 + ["aB"])
+        a = hp.parse_args(["--scenario", "vibrato", "--reps", "2", "--label", "o2-b"])
+        self.assertEqual(len(a.stage_list), 4)
+        self.assertEqual(a.label, "o2-b")
+        self.assertIsNone(hp.parse_args([]).stage_list)
+        self.assertEqual(hp.parse_args([]).label, "free")
+        with contextlib.redirect_stderr(io.StringIO()):
+            for bad in (["--stages", "a1"], ["--scenario", "still", "--stages", "vib"],
+                        ["--scenario", "vibrato", "--stages", "vib"], ["--scenario", "still", "--reps", "0"]):
+                with self.assertRaises(SystemExit):
+                    hp.parse_args(bad)
+
     def test_module_import_does_not_load_cv2_or_mediapipe(self):
         code = (
             "import importlib.util, sys\n"
@@ -195,6 +210,31 @@ class DrawTest(unittest.TestCase):
         p.frame(self.live()._replace(view=np.zeros((720, 1280, 3), np.uint8)))
         self.assertLessEqual(p.canvas.shape[1], 1536 - 40)
         self.assertEqual(hp.display_scale((640, 480), None), 1.0)
+
+    def test_scenario_banner_states(self):
+        from theremin import scenario as S
+        cam = C.CameraSource(PacedCapture(0), None)
+        stages = S.build("still", ("a2",), reps=1)
+        r = S.Runner(stages)
+        p = hp.Painter(cv2, (640, 480), 1.0)
+        texts = []
+        for t, act in ((0.0, None), (1.0, "start"), (7.0, None), (8.0, "hold"), (40.0, None)):
+            if act == "start":
+                r.start(t)
+            elif act == "hold":
+                r.toggle_hold(t)
+            big, small = hp.scenario_banner(r.update(t), len(stages), 5.0, cam, 60)
+            p.banner(big, small)
+            texts.append(big[0])
+            for line, _ in small:
+                line.encode("ascii")
+                self.assertLessEqual(len(line), 60)
+        self.assertEqual(texts[0], "Press S to start")
+        self.assertTrue(texts[1].startswith("GET READY  a2.1"))
+        self.assertTrue(texts[2].startswith("a2.1  "))
+        self.assertTrue(texts[3].startswith("HOLD"))
+        self.assertEqual(hp.scenario_banner(None, 1, 0.0, cam, 60), (None, []))
+        self.assertEqual(hp.scenario_banner(r.update(0.0), 1, -1.0, cam, 60)[0][0], "HOLD  next a2.1")
 
     def test_panel_shows_camera_warning(self):
         cam = C.CameraSource(PacedCapture(0), None)
