@@ -182,3 +182,15 @@ Kaynak: Emir'in Faz 1-C plan onayı ve düzeltmeleri (2026-10-19). Uygulama: [pl
 | - | Ekran yazıları | İngilizce ve yalnız ASCII (`cv2.putText` Türkçe karakter basamıyor). |
 | - | Kulak testleri | Üç oturum: 1) işlevsel kontroller (T1–T8), 2) τ seçimi (T9–T15), 3) sürükleme + 10 dk ölçüm (T16). faz1.md'de oturum başına tahmini süre ve kopyalanıp doldurulacak cevap şablonu; ilk açılıştan önce "Windows ses düzeyini ~%30'a al" uyarısı. |
 | - | 10 dk ölçüm protokolü | Gündelik işler arasında "tarayıcı" (belirli bir tarayıcı değil). Ölçüt: kayıp blok ≤ 3; aşılırsa ya da tekleme duyulursa plan Bölüm 6'daki ayrı ses süreci tetikleyicisi. |
+
+## 2026-10-25 — Faz 1-C Oturum 2 kararları
+
+Kaynak: Emir'in Oturum 2 sonuçları ve istekleri (2026-10-25). Ölçümler: [olcumler.md](olcumler.md) "Faz 1-C Oturum 2"; yöntem: [plan-faz0-faz1.md](plan-faz0-faz1.md) 3.11.
+
+| # | Konu | Karar |
+|---|---|---|
+| - | Ses parametreleri, ön seçim | **Glide 15 ms, attack 10 ms, release 40 ms** (aracın varsayılanları). Dayanak: τ karşılaştırması (5 ms'de fark belirgin, 10'da çok az, 15'te yok, üstünde fark yok) ve kör ABX glide 15 vs 10 ms: 9/10, p = 0,0107 → ayırt ediliyor. Basit A/B (15/10) "çok az fark, 2. çalan (B = 10) daha pürüzsüz gibi" sonucu da kayıtta; ön seçim karşılaştırmaya ve ABX'e dayanıyor. Attack 5/10/20'de tık yok, release 20'de tık yok, 80'de kuyruk fazla değil. **Kesin değerler Faz 4'te One Euro ile** (karar 11). |
+| - | LOST taban yöntemi | **LOST = (son 1 s penceresinin tabanı) − (çapadan sonraki 1 s penceresinin tabanı)**, taban = penceredeki en küçük açık (kayıp olaylarıyla aynı tanım). Gerekçe (Emir): uç nokta sayımı kayıpsız Oturum 1'de hep negatifti (ort. −1,25), Oturum 2'de olay toplamından 1,3 blok azdı; gerçek kayıpları gizliyor. Eski sayım raporda yanında yazılır (`end-point count`). Bilinen sınır: son 1 s içindeki kayıp sayılmaz (olaylarda da aranmıyor). Sentetik modelde (ölçüm değil) yeni yöntemin yanlılığı ~0, eskisinin −0,6…−0,7 blok (plan 3.11). |
+| - | Kayıp blok eşiği | **3 değişmiyor**; taban yönteminin gerçek verideki gürültüsü ölçülünce konuşulacak. |
+| - | Değişikliğin kapsamı | **Yalnız analiz** (`stats.count_blocks`, rapor). Ses motoru ve kayıt biçimi aynı; kayıtlı `.npz`'ler `--reanalyze` ile yeniden hesaplanır (B'nin 5, C'nin tüm dosyaları). B'nin sonuçları değişirse [olcumler.md](olcumler.md)'de eski değerler silinmez, yenisi yanına yazılır. |
+

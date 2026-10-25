@@ -130,19 +130,21 @@ Her senaryonun sonunda Bölüm 2'deki blok, en sonda bir özet tablosu:
 
 ```
 Summary
-  scenario switch callbacks lost blk events >20 ms int max dur max uf flag  mandatory
-  idle          1         …        …      …      …       …       …       …  …
-  cpu           1         …        …      …      …       …       …       …  …
-  gil           1         …        …      …      …       …       …       …  …
+  scenario switch callbacks lost blk events >20 ms int max dur max uf flag  mandatory  end-point (before 2026-10-25)
+  idle          1         …        …      …      …       …       …       …  …                 …
+  cpu           1         …        …      …      …       …       …       …  …                 …
+  gil           1         …        …      …      …       …       …       …  …                 …
 ```
 
 Kabul ölçütü PR #4 incelemesinde değişti ([kararlar.md](kararlar.md)):
 
-- **Zorunlu: kayıp blok ≈ 0** (`MANDATORY lost blocks <= 3`). Kayıp blok, geçen süreye göre çalınması gereken blok sayısından gerçekleşen callback sayısının farkı:
+- **Zorunlu: kayıp blok ≈ 0** (`MANDATORY lost blocks <= 3`). Kayıp blok, geçen süreye göre çalınması gereken blok sayısından gerçekleşen callback sayısının farkı.
+  - **2026-10-25'ten beri taban yöntemi** ([kararlar.md](kararlar.md) "LOST taban yöntemi", ayrıntı [plan-faz0-faz1.md](plan-faz0-faz1.md) 3.11): açık = (t − t_çapa)/5,333 ms − (çapadan beri callback sırası); **LOST = son 1 s'deki en küçük açık − çapadan sonraki 1 s'deki en küçük açık** (olaylardaki taban tanımı). İki ucun da patlama düzeninde aynı yerdeki callback'i (en erken geleni) kullanılır. Bilinen sınır: son 1 s içindeki bir kayıp sayılmaz (olaylarda da aranmıyor). 3 s'den kısa çalıştırmada eski sayım kullanılır.
+  - Rapor eski sayımı yanında yazar: `end-point count (before 2026-10-25): … difference X = LOST + last callback a − anchor b`. a ve b, son callback'in ve çapanın kendi 1 s pencerelerinin tabanından kaç blok yukarıda olduğu. Aşağıdaki iki madde eski sayımın tanımı:
   - beklenen = (son callback'in zamanı − çapa callback'in zamanı) / 5,333 ms + 1, gerçekleşen = çapadan sonraki callback sayısı;
   - çapa, ilk callback'ten 1 s sonraki ilk callback (`--skip-start-s`). Neden: stream açılırken PortAudio cihaz tamponunu doldurmak için callback'i birkaç kez art arda çağırabilir; bu bloklar geçen süreyle açıklanmaz ve sayılsalar kaybı eksi gösterirdi;
   - bir callback gecikip sonra art arda gelenlerle telafi edilirse kayıp yoktur (sayı değişmez); telafi edilmeyen her blok seste bir boşluktur;
-  - eşik 3 blok (16 ms ses, `--max-lost-blocks`). Neden sıfır değil: idle/cpu ±1 blok çıktı (+0,5 / −0,9); callback'ler patlamalar halinde geldiği için uç noktaların zamanı sayımı ±2 bloğa kadar oynatıyor. Zaman `perf_counter`'la, blok hızı ses kartının saatiyle işliyor; aradaki fark < 10 ppm ölçüldü (idle 5, cpu −8 ppm; 10 dk'da 1 bloktan az). Raporun `ppm` alanı bunu gösterir.
+  - eşik 3 blok (16 ms ses, `--max-lost-blocks`; taban yöntemine geçince değişmedi, yeni yöntemin gürültüsü ölçülünce konuşulacak). Neden sıfır değil: idle/cpu ±1 blok çıktı (+0,5 / −0,9, eski sayım); callback'ler patlamalar halinde geldiği için uç noktaların zamanı eski sayımı ±2 bloğa kadar oynatıyordu. Zaman `perf_counter`'la, blok hızı ses kartının saatiyle işliyor; aradaki fark < 10 ppm ölçüldü (idle 5, cpu −8 ppm; 10 dk'da 1 bloktan az). Raporun `ppm` alanı bunu gösterir.
 - **Tanı:**
   - **Kayıp olayları** (`loss events`): açığın (beklenen − gerçekleşen) kalıcı olarak ≥ 1 blok arttığı anlar, zamanı (ilk callback'e göre, s) ve büyüklüğüyle (blok). Zaman, boşluktan sonraki ilk callback'in zamanı. Sonradan art arda gelen callback'lerle 1 s içinde telafi edilen gecikmeler ve yavaş saat farkı olay sayılmaz. Olay eşiği 0,9 blok (tabanın kendi titreşimi için 0,1 pay). İlk 20 olay listelenir, toplamı yazılır; hepsi `.json`'da. Ölçümün son 1 s'si aranmaz.
     - Olaylar **"ne zaman"** sorusunun aracı; **"ne kadar"** için `LOST` esas ve zorunlu ölçüt `LOST` üzerinden.
@@ -152,6 +154,8 @@ Kabul ölçütü PR #4 incelemesinde değişti ([kararlar.md](kararlar.md)):
 - **Callback aralığı:** nominal 256 / 48000 = 5,333 ms. WASAPI shared modunda PortAudio'nun tamponu ~22 ms (`stream.latency`); birkaç blokluk gecikme tampon boşalmadan telafi edilebilir, bu yüzden `max` tek başına kayıp demek değil. `> 10.667 ms` (iki blok) ve `> 20 ms` sayıları gecikmenin ne sıklıkla olduğunu gösterir.
 - Karşılaştırma için: bulut makinesinde (başka donanım, ses kartı yok) callback doğrudan 20 000 kez çağrılınca süre p50 ~21 µs, p99 ~81 µs çıktı; bu senin bilgisayarının sonucu yerine geçmez.
 - `lost ring entries` 0 olmalı (istatistik thread'i halkanın gerisinde kalmadı demek).
+- `end of run` satırı (2026-10-25, H1–H4'ü ayırmak için; [olcumler.md](olcumler.md) Faz 1-C Oturum 1–2): son 1 s'nin tabanı bir önceki 1 s'ninkinden ne kadar aşağıda (durdurma sırasında erken gelen callback'ler: H1/H2) ve o en erken callback son callback'ten kaç ms önce; `intervals < 1 ms` = art arda gelen callback'lerin payı (patlama düzeni; B ile C'yi karşılaştırmak için: H3). Çapanın tabanın üstünde olması (`anchor b`) H4'ü gösterir.
+- Sentetik kontrol (ölçüm değil): `python tools\engine_probe.py --bias-check` iki yöntemi WASAPI benzeri modelde 100 tohumla yan yana çalıştırır.
 
 ### 3.3 GIL devir aralığı: `sys.setswitchinterval`
 
@@ -232,6 +236,7 @@ Timer resolution: timeBeginPeriod(1) -> OK
 Running: stream.latency … ms, switchinterval 1 ms. Quit with q or Esc in the window.
 ```
 
+- **Odak:** pencereye odak vermek için başlık çubuğuna değil **pencerenin içine sol tıkla** (sol tık programda bir şey yapmaz). Başlık çubuğuna basılıyken Windows pencere döngüsünü durdurur; araç bunu "UI donması = el kaybı" sayar (Oturum 2'de 33 donma, en uzunu 18,4 s).
 - **Pencere boyutu** ekranın çalışma alanından (görev çubuğu hariç) seçilir, en fazla 1280×640: %125 ölçeklemede (1536×816 çalışma alanı) 1280×640, %150'de (1280×672) 1240×592. Pencere başlık çubuğu ve alt kenarıyla ekrana tam sığmalı. Sığmıyorsa `--width 1100 --height 560` gibi elle ver.
 - **Çalma alanı:** görüntünün tamamı. Yatay: sol G3 (196 Hz) → sağ G6 (1568 Hz), üstel (eşit mesafe = eşit aralık). Dikey: alt kenar sessiz → üst kenar −12 dBFS. En alttaki koyu bant ölü bölge (`u_v` ≤ 0,03, tam sessizlik).
 - **Çizgiler:** her yarım tonda dikey çizgi; C'ler kalın, doğal notalar adıyla (alttaki bantta), diyezler ince ve etiketsiz. Yatay çizgiler −52 … −12 dBFS, 10 dB arayla.
@@ -407,11 +412,13 @@ Her çalıştırmanın sonunda (B'deki rapor bloğu, senaryo adı `mouse`):
 ```
 [mouse] mouse UI (interactive); switchinterval 1.0 ms; stream.latency … ms
   callbacks … in … s, lost ring entries 0
-  blocks from … s to the end (… s): expected …, delivered …, LOST … (… ms of audio, … ppm)
+  blocks from … s to the end (… s): LOST … (floor method: floor of the last 1 s - floor of the 1 s after the anchor; … ms of audio, … ppm)
+  end-point count (before 2026-10-25): expected …, delivered …, difference … = LOST + last callback … - anchor … (blk above their window's floor)
   loss events …
   callback duration ms: p50 …  p99 …  max …
   callback interval ms: p50 …  p99 …  max …  (nominal 5.333); > 10.667 ms: …, > 20 ms: …
   underflow flags … (not reliable on WASAPI: not raised for lost blocks; reported only)
+  end of run: floor of the last 1 s … blk below that of the 1 s before (its lowest callback … ms before the last one); intervals < 1 ms: … %
   limiter: clip blocks 0, non-finite blocks 0; callback errors 0, bad frame counts 0
   stop: release reached the floor = True
   MANDATORY lost blocks <= 3: …
