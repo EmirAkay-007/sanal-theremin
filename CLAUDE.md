@@ -63,8 +63,11 @@ src/theremin/
                         stop release, GIL switch interval 1 ms while running;
                         sounddevice imported lazily
   audio/stats.py        callback ring (entry time, duration, underflow) and the
-                        collector thread that drains it (percentiles, lost blocks,
+                        collector thread that drains it (percentiles, lost blocks
+                        between the deficit floors of the first and last 1 s,
                         loss events)
+  audio/callback_model.py  synthetic WASAPI-like callback times (tests, --bias-check);
+                        not a measurement
   audio/report.py       closing report and .npz/.json files shared by engine_probe
                         and mouse_theremin; small rises, event context
   audio/record.py       RecordingRenderer: Renderer that records each block's Params
@@ -82,7 +85,8 @@ tools/                  one file each, argparse. Phase 0 measurement tools do no
                         tau table, dead-zone report, replay of a mouse session
   engine_probe.py       Phase 1 B: headless AudioEngine run, scenarios idle / cpu /
                         gil, lost blocks, callback duration and interval;
-                        --reanalyze re-reports saved .npz runs (mouse sessions too)
+                        --reanalyze re-reports saved .npz runs (mouse sessions too);
+                        --bias-check compares the two LOST methods on the model
   mouse_theremin.py     Phase 1 C: OpenCV window played with the mouse, camera
                         simulation, autoplay, A/B and blind ABX, live lost-block
                         counter, closing summary, session .npz/.json

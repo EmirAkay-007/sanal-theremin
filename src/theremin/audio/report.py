@@ -6,8 +6,10 @@ and write the same .npz / .json pair that engine_probe.py --reanalyze reads
 (docs/kararlar.md, PR #4 review: closing summary of Phase 1 C and Phase 3).
 
 Acceptance (docs/kararlar.md, PR #4 review):
-  mandatory   lost blocks (expected from the elapsed time minus callbacks
-              that happened) at most DEFAULT_MAX_LOST.
+  mandatory   lost blocks at most DEFAULT_MAX_LOST. Since 2026-10-25 (LOST
+              taban yöntemi) counted between the deficit floors of the
+              first and the last 1 s window (stats.count_blocks); the
+              end-point count used before is printed next to it.
   diagnostic  loss events (when), intervals > 20 ms, interval max,
               duration max. The underflow flag is reported only: PortAudio's
               WASAPI host API did not raise it for lost blocks.
@@ -29,6 +31,7 @@ import numpy as np
 
 from theremin.audio.dsp import BLOCK_SIZE, SAMPLE_RATE
 from theremin.audio.stats import (
+    BURST_INTERVAL_MS,
     DEFAULT_SKIP_START_S,
     EVENT_GROUP_S,
     EVENT_MIN_BLOCKS,
@@ -39,8 +42,8 @@ from theremin.audio.stats import (
 
 PERIOD_S = BLOCK_SIZE / SAMPLE_RATE
 NOMINAL_INTERVAL_MS = 1000.0 * PERIOD_S
-# idle / cpu on Windows: +0.5 / -0.9 blocks (5 / -8 ppm); end-point timing
-# moves the count by up to ~2 blocks because callbacks arrive in bursts.
+# Kept at 3 when the count moved to the floor method (Emir, 2026-10-25), until
+# that method's noise is measured. End-point count: idle / cpu +0.5 / -0.9.
 DEFAULT_MAX_LOST = 3.0
 MAX_EVENTS_LISTED = 20
 LONG_INTERVAL_MS = 20.0
@@ -69,8 +72,7 @@ def format_report(scenario: str, s: Summary, counters: dict, info: dict,
         f"[{scenario}] {info.get('load', '?')}; switchinterval "
         f"{'?' if switch is None else f'{switch:.1f}'} ms; stream.latency {latency} ms",
         f"  callbacks {s.callbacks} in {s.elapsed_s:.1f} s, lost ring entries {s.lost}",
-        f"  blocks from {b.anchor_s:.2f} s to the end ({b.span_s:.1f} s): expected {b.expected:.1f}, "
-        f"delivered {b.delivered}, LOST {b.lost:.1f} ({b.lost_s * 1000:.0f} ms of audio, {b.lost_ppm:.0f} ppm)",
+        *format_blocks(b),
         f"  loss events {len(s.events)}" + (f": {format_events(s.events)}" if s.events else ""),
         f"  callback duration ms: p50 {s.duration_ms.p50:.3f}  p99 {s.duration_ms.p99:.3f}  "
         f"max {s.duration_ms.max:.3f}",
@@ -79,6 +81,11 @@ def format_report(scenario: str, s: Summary, counters: dict, info: dict,
         f"  underflow flags {s.underflows}" + (f" at t = {uf_times} s" if uf_times else "")
         + f" ({UNDERFLOW_NOTE})",
     ]
+    if b.method == "floor":
+        drop = round(b.end_floor_drop, 2) + 0.0          # no "-0.00"
+        lines.append(f"  end of run: floor of the last 1 s {drop:.2f} blk below that of the 1 s before "
+                     f"(its lowest callback {b.end_floor_before_last_s * 1000:.0f} ms before the last one); "
+                     f"intervals < {BURST_INTERVAL_MS:g} ms: {100 * s.burst_share:.1f} %")
     if counters:
         lines.append(f"  limiter: clip blocks {counters.get('clip_blocks', '?')}, non-finite blocks "
                      f"{counters.get('nonfinite_blocks', '?')}; callback errors {counters.get('errors', '?')}, "
@@ -94,6 +101,18 @@ def format_report(scenario: str, s: Summary, counters: dict, info: dict,
     if scenario == "gil" and "gil_loops" in info:
         lines.append(f"  gil thread loops: {info['gil_loops']}")
     return "\n".join(lines)
+
+
+def format_blocks(b) -> list[str]:
+    """LOST and, for the floor method, the end-point count it replaced with its parts."""
+    head = f"  blocks from {b.anchor_s:.2f} s to the end ({b.span_s:.1f} s): LOST {b.lost:.1f} "
+    tail = f"{b.lost_s * 1000:.0f} ms of audio, {b.lost_ppm:.0f} ppm)"
+    if b.method != "floor":
+        return [head + "(end-point count: run shorter than the start skip + 2 s; " + tail]
+    return [head + "(floor method: floor of the last 1 s - floor of the 1 s after the anchor; " + tail,
+            f"  end-point count (before 2026-10-25): expected {b.expected:.1f}, delivered {b.delivered}, "
+            f"difference {b.lost_endpoint:.1f} = LOST + last callback {b.last_above_floor:.2f} - anchor "
+            f"{b.anchor_above_floor:.2f} (blk above their window's floor)"]
 
 
 def format_events(events) -> str:
@@ -222,12 +241,12 @@ def save(out_dir: Path, scenario: str, stamp: str, collector: StatsCollector, su
 def summary_table(rows: list[tuple[str, dict, Summary]], max_lost: float) -> str:
     lines = ["Summary",
              f"  {'scenario':8s} {'switch':>6s} {'callbacks':>9s} {'lost blk':>8s} {'events':>6s} {'>20 ms':>6s} "
-             f"{'int max':>7s} {'dur max':>7s} {'uf flag':>7s}  mandatory"]
+             f"{'int max':>7s} {'dur max':>7s} {'uf flag':>7s}  mandatory  end-point (before 2026-10-25)"]
     for scenario, info, s in rows:
         switch = info.get("switch_interval_ms")
         passed = verdicts(s, max_lost)["mandatory_lost_blocks"]
         lines.append(f"  {scenario:8s} {'?' if switch is None else f'{switch:g}':>6s} {s.callbacks:9d} "
                      f"{s.blocks.lost:8.1f} {len(s.events):6d} {s.intervals_over_ms.get(LONG_INTERVAL_MS, 0):6d} "
                      f"{s.interval_ms.max:7.1f} {s.duration_ms.max:7.1f} {s.underflows:7d}  "
-                     f"{'PASS' if passed else 'FAIL'}")
+                     f"{'PASS' if passed else 'FAIL':9s}  {s.blocks.lost_endpoint:8.1f}")
     return "\n".join(lines)

@@ -433,6 +433,35 @@ UI thread (ana, ~60 Hz)                  kontrol thread'i                       
 
 **Windows'ta test edilecek:** pencerenin açılması ve çalışma alanına sığması, `getWindowImageRect`'in ekran koordinatı vermesi ve imleç ofseti (T1), sürüklemede davranış, gerçek ses ve kulak testleri, `timeBeginPeriod` ile UI hızı, 10 dk ölçüm.
 
+### 3.11 LOST taban yöntemi (2026-10-25, yalnız analiz)
+
+**Neden (Emir, Faz 1-C Oturum 1–2):** eski sayım (beklenen − gerçekleşen, iki uçtaki tek callback'ten) kayıpsız Oturum 1'de dört çalıştırmada da negatif çıktı (ort. −1,25). Oturum 2'de kayıp olayları toplamı 2,2 blokken LOST 0,9 oldu (−1,3). Yani sayım gerçek kayıpları ~1,3 blok eksik gösteriyor: eşik 3 fiilen ~4,3. Emir'in hipotezi H4: çapa ("1 s'den sonraki ilk callback") rastgele bir anın ardından gelen ilk callback olduğu için çoğunlukla bir patlamanın ilki, yani kendi yerine göre geç. Son callback ise bir patlamanın sonuncusu, yani erken. Geç başlangıç ve erken bitiş beklenen blok sayısını azaltır, LOST negatife kayar.
+
+**Yöntem (`stats.count_blocks`):** açık a[k] = (t[k] − t_çapa)/T − (k − çapa), T = 5,333 ms. Taban = 1 s'lik penceredeki (187 callback) en küçük açık; kayıp olaylarındaki taban tanımıyla aynı. **LOST = taban(son 1 s) − taban(çapadan sonraki 1 s)** − kaydı kaybolan callback sayısı. Tabanı veren callback her iki uçta da patlama düzeninin aynı yerinde, en erken gelen callback'tir; uçların patlamadaki yeri sayımdan düşer. Gecikip telafi edilen callback'ler tabanı değiştirmez; kayıp tabanı kalıcı olarak yükseltir; saat farkı her iki yöntemde aynı (ppm × blok).
+- **Eski sayımla ilişki:** eski = LOST + (son callback − son pencerenin tabanı) − (çapa − ilk pencerenin tabanı). Rapor üçünü de yazar; çapanın tabanın üstünde olması H4'ün doğrudan ölçüsü.
+- **Bilinen sınır:** son 1 s içindeki bir kayıp sayılmaz: o pencerenin tabanı kayıptan önceki callback'lerden gelir. Olaylarda da son 1 s aranmıyor. İki araçta da son 1 s durdurmayı (release + `stream.stop()`) içerir: H1 doğruysa (durdurmada erken gelen callback'ler) son pencerenin tabanı aşağı iner ve taban yöntemi de negatife kayar; `end of run` satırı bunu gösterir.
+- **Kısa çalıştırma:** çapadan sonra iki pencere (2 s) yoksa, yani çalıştırma 3 s'den kısaysa eski sayım kullanılır ve raporda öyle yazar.
+- **Hesap maliyeti:** yalnız iki uçtaki pencereler hesaplanır (fare aracının saniyede bir güncellenen canlı LOST sayacı için de ucuz).
+
+**Tanı satırı (`end of run`, H1–H4 için):** son 1 s'nin tabanı bir önceki 1 s'ninkinden ne kadar aşağıda ve o en erken callback son callback'ten kaç ms önce. Kayıp tabanı yalnız yükseltebilir; aşağı inmesi erken gelen callback demek: durdurmada art arda istenen bloklar (H1) ya da yükü kalkmış release (H2). Ayrıca `intervals < 1 ms` = art arda gelen callback'lerin payı, B ile C'nin patlama düzenini karşılaştırmak için (H3, `timeBeginPeriod(1)`).
+
+**Sentetik yanlılık testi (`tools/engine_probe.py --bias-check`, ölçüm değil):** `theremin.audio.callback_model` WASAPI shared + PortAudio'yu modelliyor: her 10 ms'lik cihaz periyodunda (0–0,5 ms ya da 0–3 ms uyanma titremesi) callback 480 kare tamponlanana kadar art arda çağrılıyor (periyot başına 1 ya da 2 callback); takılmada (GIL) tampon boşalırsa eksik kareler kaybolur ve model kaç kare kaybolduğunu bilir. Durum başına 100 tohum, çalıştırma 15–240 s; hata = LOST − gerçek kayıp (blok):
+
+| Durum | Yöntem | Ortalama | sd | min | max |
+|---|---|---|---|---|---|
+| kayıpsız, titreme 0–0,5 ms | taban | +0,000 | 0,009 | −0,031 | +0,036 |
+| | eski (uç nokta) | −0,706 | 0,282 | −1,191 | −0,198 |
+| kayıpsız, titreme 0–3 ms | taban | −0,005 | 0,048 | −0,142 | +0,119 |
+| | eski (uç nokta) | −0,610 | 0,335 | −1,403 | +0,159 |
+| 1–3 kayıp (12–80 ms takılma, 0–31 blok), 0–0,5 ms | taban | −0,001 | 0,010 | −0,027 | +0,033 |
+| | eski (uç nokta) | −0,691 | 0,267 | −1,164 | −0,202 |
+| 1–3 kayıp, 0–3 ms, saat +20 ppm | taban | +0,000 | 0,054 | −0,161 | +0,150 |
+| | eski (uç nokta) | −0,635 | 0,328 | −1,555 | +0,112 |
+
+- Modelde H4'ün mekanizması var: çapa tabanının ortalama 1,16 blok üstünde (patlamanın ilki), eski sayım ortalama −0,6…−0,7. Gerçek veride −1,25 ölçüldü; modelin patlama düzeni gerçek kartınkinin aynısı değil (varsayım). Gerçek düzen yeni `intervals < 1 ms` satırında görülecek.
+- Testler (`tests/test_engine.py`): kayıpsız 100 tohumda taban yönteminin ortalaması |·| < 0,02 ve en büyük hatası < 0,05 (0,5 ms) / < 0,2 (3 ms); kayıplı 100 tohumda (0 ve +20 ppm) hata < 0,1 blok; eski sayımın ortalaması < −0,3 (modelde yanlılığın varlığı).
+- **Gerçek gürültü ölçülmedi.** Eşik 3 değişmedi (Emir); B'nin 5 ve C'nin tüm dosyaları `--reanalyze` ile yeniden hesaplanınca konuşulacak.
+
 ---
 
 ## 4. Kararlar (Faz 0 + Faz 1)
@@ -501,5 +530,6 @@ Avuç merkezi gibi n noktanın ortalamasının gürültüyü ~√n azaltacağı 
   - İlişkili: yukarıdaki Faz 3 fps uyarısı, telafi kapalıyken koyu sahnede de tetiklenir (19,96 fps < 25, p50 48 ms > 40). Uyarı metninin yalnız telafiyi mi, sahne parlaklığını da mı söyleyeceği o zaman belirlenir.
 - **Faz 1/4, glide τ ve One Euro parametreleri (Emir, 2026-10-19; karar değil).** Gecikme bütçesiyle birlikte seçilecek ([olcumler.md](olcumler.md) "Faz 0 özeti": toplam ~110 ms, en büyük kalem kamera). Faz 1-C'de kulak testleriyle (A/B + ABX) seçilen glide τ yalnızca **ön seçim**; kesin değer Faz 4'te One Euro ile birlikte ([kararlar.md](kararlar.md) "Faz 1-C planı kararları").
 - **Faz 4, kontrol sinyalinde kısa vadeli öngörü (Emir, 2026-10-19; karar değil).** El hızından ~20–30 ms ileri tahmin; deney. Hedefi aşma riski ölçülecek.
+- **Faz 1-C, LOST uçlarının patlama düzeni (H1–H4, 2026-10-20/25; karar değil).** Eski sayım tek yönlü negatifti; taban yöntemine geçildi (3.11). Hangi hipotezin doğru olduğu `--reanalyze`'ın `end of run` satırı ve `end-point count` parçalarıyla ayrılacak: çapa tabanın ~1 blok üstündeyse H4; son 1 s'nin tabanı bir öncekinin altındaysa ve en erken callback en sondaysa H1, release boyunca yayılmışsa H2; `intervals < 1 ms` payı B ile C arasında farklıysa H3 ([olcumler.md](olcumler.md) Faz 1-C Oturum 1–2).
 - **Faz 1-C, olay toplamı LOST'tan saparsa küçük yükselmeler (Emir, 2026-10-19; karar değil).** Faz 1-C ölçümünde olay toplamı LOST'tan belirgin saparsa açığın tabanındaki 0,3–0,9 blok arası yükselmeler ayrıca listelensin ve > 20 ms aralıklarla eşleşip eşleşmediğine bakılsın. Arka plan: Windows yeniden analizinde olay toplamı LOST'tan az çıktı (5 ms'de %1, 1 ms'de −2,3 blok, 0,5 ms'de −21,5 blok = %19). Hipotez: 0,9 bloğun altında küçük kayıplar var; 0,5 ms'de 67 uzun aralığın 34'ü olay oldu, kalan 33 aralığa 21,5 blok (aralık başına ~0,65) düşüyor. 1 ms'deki fark uç nokta gürültüsüyle (±1–2 blok) de açıklanabilir ([olcumler.md](olcumler.md) "Faz 1 B").
 - **Faz 1-C / Faz 3, ses motorunu ayrı bir sürece taşımak (Emir, 2026-10-19; karar değil, tetikleyicisi belli).** Faz 1-C ya da Faz 3 ölçümünde **kayıp blok > 3** ya da duyulur tekleme olursa ses motoru ayrı bir sürece taşınacak (tetikleyici 2026-10-19 yeniden analizden sonra güncellendi; ilk yazımda "> 0"): parametreler paylaşımlı bellekle aktarılır, `AudioEngine` arayüzü (`start`, `stop`, `set_params`, `counters`) değişmez.

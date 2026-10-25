@@ -19,10 +19,13 @@ ring; the report is computed after the run, outside the callback.
 
 Acceptance (docs/kararlar.md, PR #4 review, 2026-10-19):
   mandatory   lost blocks ~ 0 in every scenario (at most --max-lost-blocks,
-              default 3): blocks expected from the time between the first
-              callback after start-up (--skip-start-s) and the last one,
-              minus the callbacks that happened. A skipped block is a gap in
-              the sound.
+              default 3). A skipped block is a gap in the sound. Since
+              2026-10-25 (docs/kararlar.md, "LOST taban yöntemi") counted as
+              the rise of the deficit floor from the 1 s after the anchor
+              (first callback after --skip-start-s) to the last 1 s; the
+              end-point count used before (expected from the time between
+              the anchor and the last callback, minus the callbacks that
+              happened) is printed next to it.
   diagnostic  loss events (when the deficit rose for good by >= 1 block, with
               time and size), intervals longer than 20 ms, interval max,
               duration max.
@@ -38,6 +41,10 @@ which use the same format (theremin.audio.report). When the loss events add
 up to more than 2 blocks less (or more) than LOST, the report also lists the
 smaller rises of 0.3-0.9 block (docs/plan-faz0-faz1.md, section 6).
 
+--bias-check runs both LOST methods on the WASAPI-like model of
+theremin.audio.callback_model (synthetic, not a measurement: 100 seeds with
+and without injected losses) and prints their error side by side.
+
 Unlike the Phase 0 tools this one imports the theremin package.
 
 Examples (Windows PowerShell, repository root, venv active):
@@ -45,6 +52,7 @@ Examples (Windows PowerShell, repository root, venv active):
   python -u tools\\engine_probe.py --output-device 15 --scenario all
   python -u tools\\engine_probe.py --output-device 15 --scenario gil --switch-interval-ms 5
   python tools\\engine_probe.py --reanalyze data\\faz1\\engine_*.npz
+  python tools\\engine_probe.py --bias-check
 """
 
 from __future__ import annotations
@@ -62,6 +70,7 @@ from pathlib import Path
 import numpy as np
 
 from theremin.audio import engine as engine_mod
+from theremin.audio.callback_model import bias_runs
 from theremin.audio.engine import AudioEngine
 from theremin.audio.report import (  # noqa: F401  (re-exported for the tests)
     DEFAULT_MAX_LOST,
@@ -87,6 +96,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--list", action="store_true", help="list output devices (WASAPI only when present) and exit")
     p.add_argument("--reanalyze", nargs="+", metavar="NPZ",
                    help="recompute the report from saved .npz files (wildcards allowed) and exit")
+    p.add_argument("--bias-check", action="store_true",
+                   help="both LOST methods on the synthetic WASAPI model, side by side, and exit")
+    p.add_argument("--seeds", type=int, default=100, help="runs per case for --bias-check (default 100)")
     p.add_argument("--output-device", type=int, default=None, help="output device index from --list")
     p.add_argument("--scenario", choices=SCENARIOS + ("all",), default="all")
     p.add_argument("--duration", type=float, default=600.0, help="seconds per scenario (default 600 = 10 min)")
@@ -276,6 +288,33 @@ def reanalyze(patterns: list[str], max_lost: float, skip_start_s: float) -> int:
     return 0 if all(verdicts(s, max_lost)["mandatory_lost_blocks"] for _, _, s in rows) else 1
 
 
+BIAS_CASES = (
+    # label, losses, wake jitter (s), ppm
+    ("no losses, wake-up jitter 0-0.5 ms", False, 0.0005, 0.0),
+    ("no losses, wake-up jitter 0-3 ms", False, 0.003, 0.0),
+    ("1-3 losses (12-80 ms stalls), jitter 0-0.5 ms", True, 0.0005, 0.0),
+    ("1-3 losses, jitter 0-3 ms, clock +20 ppm", True, 0.003, 20.0),
+)
+
+
+def bias_check(seeds: int) -> str:
+    """Error (LOST - true lost blocks) of both methods on the synthetic model, per case."""
+    lines = [f"LOST bias check: WASAPI-like model (theremin.audio.callback_model), synthetic, not a measurement; "
+             f"{seeds} runs of 15-240 s per case",
+             f"  {'case':48s} {'method':9s} {'mean':>7s} {'sd':>6s} {'min':>7s} {'max':>7s}   "
+             f"(LOST - true lost blocks)"]
+    for k, (label, losses, jitter, ppm) in enumerate(BIAS_CASES):
+        rows = bias_runs(seeds, losses=losses, first_seed=1000 * k, wake_jitter_s=jitter, ppm=ppm)
+        truth = np.array([r.truth for r in rows])
+        for method, values in (("floor", [r.floor for r in rows]), ("end-point", [r.endpoint for r in rows])):
+            err = np.asarray(values) - truth
+            lines.append(f"  {label if method == 'floor' else '':48s} {method:9s} {err.mean():+7.3f} {err.std():6.3f} "
+                         f"{err.min():+7.3f} {err.max():+7.3f}")
+        if losses:
+            lines.append(f"  {'':48s} true lost blocks per run: {truth.min():.1f}-{truth.max():.1f}")
+    return "\n".join(lines)
+
+
 # --- Main -----------------------------------------------------------------------
 
 def list_devices(sd) -> None:
@@ -346,6 +385,9 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     if args.reanalyze:
         return reanalyze(args.reanalyze, args.max_lost_blocks, args.skip_start_s)
+    if args.bias_check:
+        print(bias_check(args.seeds))
+        return 0
     sd = engine_mod.import_sounddevice()
     if args.list:
         list_devices(sd)
