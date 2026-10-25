@@ -96,13 +96,31 @@ class AnalysisTest(unittest.TestCase):
         t = HA.timing_summary(synthetic_run(200).arrays())
         self.assertEqual(t["processed"], 170)
         self.assertAlmostEqual(t["inference"]["p50"], 12.0, places=6)
-        self.assertAlmostEqual(t["decode"]["p50"], 2.0, places=6)
+        self.assertAlmostEqual(t["retrieve"]["p50"], 2.0, places=6)
         self.assertAlmostEqual(t["wait"]["p50"], 1.0, places=6)
         self.assertAlmostEqual(t["prepare"]["p50"], 1.0, places=6)
-        self.assertAlmostEqual(t["grab_to_result"]["p50"], 16.5, places=6)
-        self.assertAlmostEqual(t["grab_to_shown"]["p50"], 25.0, places=6)
+        self.assertAlmostEqual(t["frame_to_result"]["p50"], 16.5, places=6)
+        self.assertAlmostEqual(t["frame_to_shown"]["p50"], 25.0, places=6)
         self.assertEqual(t["inference_by_hands"][2]["n"], 170)
         self.assertEqual(t["skipped"], 0)
+
+    def test_dshow_frame_time_is_t_ready(self):
+        # DSHOW: grab() returns at once, retrieve() waits for the frame; the
+        # frame arrived at t_ready, so frame -> result leaves the wait out.
+        a = synthetic_run(200).arrays()
+        self.assertEqual(HA.frame_key({"camera": {"backend": "dshow"}}), "t_ready")
+        self.assertEqual(HA.frame_key({"camera": {"backend": "v4l2"}}), "t_grab")
+        self.assertEqual(HA.frame_key({}), "t_grab")                    # replay records
+        self.assertEqual(HA.frame_key({"frame_time": "t_grab", "camera": {"backend": "dshow"}}),
+                         "t_grab")
+        t = HA.timing_summary(a, "t_ready")
+        self.assertAlmostEqual(t["frame_to_result"]["p50"], 14.5, places=6)
+        self.assertAlmostEqual(t["frame_to_shown"]["p50"], 23.0, places=6)
+        s = HA.summarize(a, {"camera": {"backend": "dshow"}})
+        self.assertEqual(s["timing"]["frame_time"], "t_ready")
+        text = HA.format_summary(s, {"camera": {"backend": "dshow"}})
+        self.assertIn("wait for frame", text)
+        self.assertNotIn("decode", text)
 
     def test_skipped_counts_unique_frames_not_taken(self):
         t = HA.timing_summary(synthetic_run(200, skip_every=10).arrays())

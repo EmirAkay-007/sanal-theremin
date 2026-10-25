@@ -9,10 +9,15 @@ Definitions:
   unique frame   a frame that is not byte-identical to the previous one
   skipped        a unique frame the tracker never took, because a newer one
                  arrived while it was busy (newest-frame policy)
-  stage times    decode = t_ready - t_grab, wait = t_take - t_ready,
-                 prepare = t_inf0 - t_take (mirror + BGR -> RGB),
-                 inference = t_inf1 - t_inf0, features = t_feat - t_inf1,
-                 grab -> result = t_feat - t_grab, grab -> shown = t_shown - t_grab
+  frame time     when the frame arrived: t_ready on DSHOW, t_grab on V4L2 /
+                 MSMF (theremin.camera, FRAME_TIME_KEY; meta["frame_time"],
+                 older records: from the backend)
+  stage times    retrieve = t_ready - t_grab (DSHOW: the wait for the next
+                 frame + copy, not a decode; V4L2 / MSMF: the conversion),
+                 wait = t_take - t_ready, prepare = t_inf0 - t_take (mirror +
+                 BGR -> RGB), inference = t_inf1 - t_inf0, features = t_feat -
+                 t_inf1, frame -> result = t_feat - frame time, frame -> shown
+                 = t_shown - frame time
   pulse inside   a GIL pulse whose sleep window overlaps an inference
 """
 
@@ -41,9 +46,14 @@ def dist_ms(x_s) -> dict:
             "max": float(x.max())}
 
 
-def camera_summary(a: dict) -> dict:
-    keep = ~a["warmup"] & np.isfinite(a["t_grab"])
-    t = a["t_grab"][keep]
+def frame_key(meta: dict) -> str:
+    """Record column with the frame arrival time (older records: from the backend)."""
+    return meta.get("frame_time") or camera.frame_time_key(meta.get("camera", {}).get("backend"))
+
+
+def camera_summary(a: dict, key: str = "t_grab") -> dict:
+    keep = ~a["warmup"] & np.isfinite(a[key])
+    t = a[key][keep]
     dup = a["dup"][keep]
     out = {"frames": int(t.size), "duplicates": int(dup.sum())}
     if t.size >= 2:
@@ -80,20 +90,22 @@ def warning_seconds(events: list[dict], t_end: float) -> float:
     return total
 
 
-def timing_summary(a: dict) -> dict:
+def timing_summary(a: dict, key: str = "t_grab") -> dict:
     keep = ~a["warmup"] & a["processed"]
     sel = {k: a[k][keep] for k in ("t_grab", "t_ready", "t_take", "t_inf0", "t_inf1", "t_feat",
                                    "t_shown", "n_hands")}
+    t_frame = a[key][keep]
     inference = sel["t_inf1"] - sel["t_inf0"]
     out = {
+        "frame_time": key,
         "processed": int(keep.sum()),
-        "decode": dist_ms(sel["t_ready"] - sel["t_grab"]),
+        "retrieve": dist_ms(sel["t_ready"] - sel["t_grab"]),
         "wait": dist_ms(sel["t_take"] - sel["t_ready"]),
         "prepare": dist_ms(sel["t_inf0"] - sel["t_take"]),
         "inference": dist_ms(inference),
         "features": dist_ms(sel["t_feat"] - sel["t_inf1"]),
-        "grab_to_result": dist_ms(sel["t_feat"] - sel["t_grab"]),
-        "grab_to_shown": dist_ms(sel["t_shown"] - sel["t_grab"]),
+        "frame_to_result": dist_ms(sel["t_feat"] - t_frame),
+        "frame_to_shown": dist_ms(sel["t_shown"] - t_frame),
         "inference_by_hands": {int(k): dist_ms(inference[sel["n_hands"] == k]) for k in (0, 1, 2)},
     }
     unique = ~a["warmup"] & ~a["dup"] & np.isfinite(a["t_grab"])
@@ -155,10 +167,11 @@ def pulse_summary(pulse_t: np.ndarray, pulse_late: np.ndarray, a: dict, schedule
 
 
 def summarize(a: dict, meta: dict, pulse=None, schedule=None) -> dict:
-    t_end = float(np.nanmax(a["t_grab"])) if np.isfinite(a["t_grab"]).any() else 0.0
+    key = frame_key(meta)
+    t_end = float(np.nanmax(a[key])) if np.isfinite(a[key]).any() else 0.0
     out = {
-        "camera": camera_summary(a),
-        "timing": timing_summary(a),
+        "camera": camera_summary(a, key),
+        "timing": timing_summary(a, key),
         "detection": detection_summary(a),
     }
     out["camera"]["warning_s"] = warning_seconds(meta.get("events", []), t_end)
@@ -190,10 +203,13 @@ def format_summary(s: dict, meta: dict) -> str:
                  f"max {c['brightness_max']:.1f} (0-255)")
     lines.append(f"  processed     : {t['processed']}, skipped (newer frame arrived) {t['skipped']}, "
                  f"timestamp bumps {t['ts_bumps']}")
-    for key, name in (("decode", "decode"), ("wait", "wait in slot"), ("prepare", "mirror + RGB"),
+    backend = cam.get("backend", "any")
+    lines.append(f"  frame time    : {t['frame_time']} ({backend.upper()}); retrieve() = "
+                 f"{camera.RETRIEVE_MEANING.get(backend, 'retrieve')}")
+    for key, name in (("retrieve", "retrieve()"), ("wait", "wait in slot"), ("prepare", "mirror + RGB"),
                       ("inference", "inference"),
-                      ("features", "features"), ("grab_to_result", "grab -> result"),
-                      ("grab_to_shown", "grab -> shown")):
+                      ("features", "features"), ("frame_to_result", "frame -> result"),
+                      ("frame_to_shown", "frame -> shown")):
         lines.append(f"  {name:<14}: {_d(t[key])}")
     for k in (0, 1, 2):
         dk = t["inference_by_hands"][k]

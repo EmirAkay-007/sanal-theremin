@@ -64,7 +64,7 @@ from theremin.mapping import PitchMap
 from theremin import notes
 from theremin.tracking import HandTracker, TimestampMapper, TrackerConfig
 
-TOOL_VERSION = "faz2-a-1"
+TOOL_VERSION = "faz2-a-2"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = REPO_ROOT / "data" / "faz2"
 WINDOW = "Hand probe"
@@ -138,14 +138,14 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 class LiveResult(NamedTuple):
     seq: int
-    t_grab: float
+    t_frame: float
     view: np.ndarray            # mirrored BGR frame the landmarks belong to
     result: tracking.HandResult
     hands: list
     conflict: bool
     inference_ms: float
     inference_p50_ms: float     # over the last RECENT_S
-    grab_to_result_ms: float
+    frame_to_result_ms: float   # frame arrival -> features
 
 
 class TrackerLoop(threading.Thread):
@@ -193,7 +193,7 @@ class TrackerLoop(threading.Thread):
             last_seq = f.seq
             t_take = clock()
             view, rgb = tracking.prepare(self.cv2, f.image, self.mirror)
-            ts, bumped = self.mapper.map(f.t_grab)
+            ts, bumped = self.mapper.map(f.t_frame)
             t_inf0 = clock()
             res = self.tracker.detect(rgb, ts)
             t_inf1 = clock()
@@ -207,14 +207,14 @@ class TrackerLoop(threading.Thread):
             while self._recent and self._recent[0][0] < t_inf1 - RECENT_S:
                 self._recent.popleft()
             p50 = float(np.median([d for _, d in self._recent])) * 1000.0
-            self.latest = LiveResult(f.seq, f.t_grab, view, res, hands, conflict, inf * 1000.0, p50,
-                                     (t_feat - f.t_grab) * 1000.0)
+            self.latest = LiveResult(f.seq, f.t_frame, view, res, hands, conflict, inf * 1000.0, p50,
+                                     (t_feat - f.t_frame) * 1000.0)
 
 
 # --- frame saver -----------------------------------------------------------------
 
 class FrameSaver(threading.Thread):
-    """Writes unique raw frames as JPEG + frames.csv (seq, t_grab relative to t0)."""
+    """Writes unique raw frames as JPEG + frames.csv (seq, frame time relative to t0)."""
 
     def __init__(self, cv2, folder: Path, t0: float) -> None:
         super().__init__(name="frame-saver", daemon=True)
@@ -226,7 +226,7 @@ class FrameSaver(threading.Thread):
         self.saved = 0
         self.dropped = 0
         self._csv = open(self.folder / "frames.csv", "w", encoding="ascii")
-        self._csv.write("seq,t_grab_s,warmup\n")
+        self._csv.write("seq,t_frame_s,warmup\n")
 
     def put(self, frame) -> None:
         try:
@@ -241,7 +241,7 @@ class FrameSaver(threading.Thread):
             if frame is None:
                 break
             self.cv2.imwrite(str(self.folder / f"{frame.seq:06d}.jpg"), frame.image, params)
-            self._csv.write(f"{frame.seq},{frame.t_grab - self.t0:.6f},{int(frame.warmup)}\n")
+            self._csv.write(f"{frame.seq},{frame.t_frame - self.t0:.6f},{int(frame.warmup)}\n")
             self.saved += 1
         self._csv.close()
 
@@ -332,7 +332,7 @@ def panel_lines(live: LiveResult | None, cam: CameraSource, tracker_info: dict, 
     if live is not None:
         lines.append((f"inference {live.inference_ms:5.1f} ms   p50 (2 s) {live.inference_p50_ms:5.1f} ms",
                       TEXT))
-        lines.append((f"grab -> result {live.grab_to_result_ms:5.1f} ms", TEXT))
+        lines.append((f"frame -> result {live.frame_to_result_ms:5.1f} ms", TEXT))
         lines.append((f"hands {live.result.n}" + ("   SAME HALF" if live.conflict else ""),
                       YELLOW if live.conflict else TEXT))
         regions = [features.PitchRegion(fr, w) for fr in features.REGION_FRACTIONS]
@@ -450,7 +450,8 @@ def live_main(args) -> int:
         (folder / "camera.json").write_text(json.dumps(cam_info, indent=2), encoding="utf-8")
         print(f"Saving frames to {folder} (timing of this run is not a measurement). "
               "The frames show your face and your room: keep them local.")
-    cam = CameraSource(cap, recorder, warmup_s=args.warmup, on_frame=saver.put if saver else None)
+    cam = CameraSource(cap, recorder, warmup_s=args.warmup, on_frame=saver.put if saver else None,
+                       backend=cam_info["backend"])
     mapper = TimestampMapper(t0)
     loop = TrackerLoop(cv2, cam, tracker, recorder, mapper, size)
     schedule = PulseSchedule(args.gil_pulse, t0, args.pulse_period)
@@ -495,7 +496,8 @@ def live_main(args) -> int:
                if cam_info["settings_before"].get(k) != v}
     meta = {
         "tool": TOOL_VERSION, "label": args.label, "stamp": stamp, "t0": t0, "stop_reason": reason,
-        "camera": cam_info, "tracker": tinfo, "size": list(size),
+        "camera": cam_info, "frame_time": camera_mod.frame_time_key(cam_info["backend"]),
+        "tracker": tinfo, "size": list(size),
         "warmup_s": args.warmup, "duration_arg_s": args.duration,
         "gil_pulse": schedule._asdict(), "pulse_dropped": pulse.dropped,
         "frames_saved": saver is not None,
@@ -556,7 +558,7 @@ def reanalyze(patterns: list[str]) -> int:
 # --- replay --------------------------------------------------------------------------
 
 def read_frame_list(folder: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """frames.csv -> (seq, t_grab_s, warmup)."""
+    """frames.csv -> (seq, frame time s, warmup); older folders call the column t_grab_s."""
     rows = np.loadtxt(Path(folder) / "frames.csv", delimiter=",", skiprows=1, ndmin=2)
     if rows.size == 0:
         raise ValueError(f"{folder}: no frames")

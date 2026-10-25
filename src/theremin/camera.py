@@ -12,12 +12,27 @@ its own keeps the queue empty; the consumer (the tracker thread) always
 takes the newest frame from `latest`, an immutable Frame tuple replaced by
 one reference assignment.
 
-Per frame: t_grab = perf_counter right after grab() returned (the frame left
-the driver), t_ready = after retrieve() (MJPG decoded), whether it is a
-byte-identical repeat of the previous frame (as in camera_probe: real frames
-always differ by sensor noise), and the mean brightness of a subsampled
-copy (scene brightness changes the camera's frame rate, docs/olcumler.md,
-session 3).
+Per frame: t_grab = perf_counter right after grab() returned, t_ready =
+after retrieve() returned, whether it is a byte-identical repeat of the
+previous frame (as in camera_probe: real frames always differ by sensor
+noise), and the mean brightness of a subsampled copy (scene brightness
+changes the camera's frame rate, docs/olcumler.md, session 3).
+
+Which of the two is "the frame is here" depends on the backend (OpenCV 5
+sources, modules/videoio/src; FRAME_TIME_KEY). DSHOW: grab() only checks
+that the device is still connected and returns at once (cap_dshow.cpp,
+VideoCapture_DShow::grabFrame); retrieve() calls videoInput::getPixels,
+which waits up to 1 s for the sample grabber's event, then copies and flips
+the frame. The frame is RGB24 already: the DirectShow graph decodes MJPG
+before SampleCB sees it, so the decode is not visible from here. On DSHOW
+t_ready is the arrival (plus a copy) and t_ready - t_grab is the wait for
+the next frame (session O1: p50 31.8 ms = the frame interval). V4L2:
+grab() blocks in select() + VIDIOC_DQBUF and retrieve() converts
+(cap_v4l.cpp, read_frame_v4l2 / convertToRgb); MSMF: grab() blocks in
+ReadSample or the reader callback's Wait and retrieve() converts
+(cap_msmf.cpp). There t_grab is the arrival and t_ready - t_grab the
+conversion. The frame time drives the warm-up, the unique-frame monitor
+and the MediaPipe timestamp.
 
 Unique-frame monitor (docs/plan-faz0-faz1.md, section 6, owner's
 thresholds): unique fps < 25 or unique interval p50 > 40 ms over the last
@@ -51,6 +66,12 @@ WARMUP_S = 2.0            # Phase 0: frames until auto exposure settles are not 
 MAX_FAILED_READS = 30     # consecutive; then the thread stops with an error
 BRIGHTNESS_STEP = 8       # brightness from every 8th row and column
 
+# Record column holding the arrival time of a frame, by backend (see above).
+FRAME_TIME_KEY = {"dshow": "t_ready", "msmf": "t_grab", "v4l2": "t_grab", "any": "t_grab"}
+# What retrieve() - grab() is, by backend (report label).
+RETRIEVE_MEANING = {"dshow": "wait for frame + copy", "msmf": "convert", "v4l2": "convert",
+                    "any": "retrieve"}
+
 # Read back at start and end of a run (docs/plan-faz2.md, section 2). Power
 # line frequency is not an OpenCV property; it is read in the driver dialog.
 SETTING_PROPS = ("FPS", "FOURCC", "FRAME_WIDTH", "FRAME_HEIGHT", "BUFFERSIZE", "AUTO_EXPOSURE",
@@ -76,10 +97,15 @@ class CameraConfig(NamedTuple):
     warmup_s: float = WARMUP_S
 
 
+def frame_time_key(backend: str | None) -> str:
+    return FRAME_TIME_KEY.get(backend or "any", "t_grab")
+
+
 class Frame(NamedTuple):
     seq: int
     t_grab: float
     t_ready: float
+    t_frame: float          # arrival: t_ready on DSHOW, t_grab elsewhere
     image: np.ndarray
     dup: bool
     warmup: bool
@@ -186,15 +212,17 @@ class CameraSource(threading.Thread):
 
     recorder: object with camera_frame(seq, t_grab, t_ready, dup, warmup,
     brightness) and event(t, kind, text), or None. on_frame(frame) is called
-    for every new unique frame (frame saver); it must not block.
+    for every new unique frame (frame saver); it must not block. backend
+    picks the frame time (FRAME_TIME_KEY).
     """
 
     def __init__(self, cap, recorder=None, warmup_s: float = WARMUP_S,
                  clock: Callable[[], float] = time.perf_counter,
                  on_frame: Callable[[Frame], None] | None = None,
-                 monitor: UniqueMonitor | None = None) -> None:
+                 monitor: UniqueMonitor | None = None, backend: str = "any") -> None:
         super().__init__(name="camera", daemon=True)
         self.cap = cap
+        self.ready_is_arrival = frame_time_key(backend) == "t_ready"
         self.recorder = recorder
         self.warmup_s = warmup_s
         self.clock = clock
@@ -236,18 +264,19 @@ class CameraSource(threading.Thread):
             # call, so `prev` and the frame handed out stay intact.
             dup = prev is not None and prev.shape == img.shape and np.array_equal(img, prev)
             prev = img
+            t_frame = t_ready if self.ready_is_arrival else t_grab
             if self.t_first is None:
-                self.t_first = t_grab
-            warmup = t_grab - self.t_first < self.warmup_s
+                self.t_first = t_frame
+            warmup = t_frame - self.t_first < self.warmup_s
             self.frames += 1
             self.duplicates += int(dup)
             if not warmup:
-                self.monitor.update(t_grab, dup)
-                self._check_warning(t_grab)
+                self.monitor.update(t_frame, dup)
+                self._check_warning(t_frame)
             if self.recorder is not None:
                 self.recorder.camera_frame(seq, t_grab, t_ready, dup, warmup, brightness(img))
             if not dup:
-                frame = Frame(seq, t_grab, t_ready, img, dup, warmup)
+                frame = Frame(seq, t_grab, t_ready, t_frame, img, dup, warmup)
                 self.latest = frame
                 self.new_frame.set()
                 if self.on_frame is not None:

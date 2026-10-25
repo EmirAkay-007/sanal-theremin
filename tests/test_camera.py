@@ -170,6 +170,15 @@ class SourceTest(unittest.TestCase):
             self.assertTrue(0.0 <= bright <= 255.0)
         self.assertEqual([r[0] for r in rec.rows], list(range(5)))
 
+    def test_frame_time_by_backend(self):
+        # DSHOW: retrieve() waits for the frame, so t_ready is the arrival.
+        src, _ = run_source(["new"] * 3, [0.031, 0.002], backend="dshow")
+        self.assertEqual(src.latest.t_frame, src.latest.t_ready)
+        src, _ = run_source(["new"] * 3, [0.031, 0.002], backend="v4l2")
+        self.assertEqual(src.latest.t_frame, src.latest.t_grab)
+        self.assertEqual(C.frame_time_key("dshow"), "t_ready")
+        self.assertEqual(C.frame_time_key(None), "t_grab")
+
     def test_warmup_flag(self):
         src, rec = run_source(["new"] * 40, [0.001, 0.032], warmup_s=0.5)
         warm = [r[4] for r in rec.rows]

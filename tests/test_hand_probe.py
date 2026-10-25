@@ -212,7 +212,7 @@ class FramesTest(unittest.TestCase):
             saver.start()
             img = np.random.default_rng(0).integers(0, 256, (48, 64, 3), dtype=np.uint8)
             for i in range(4):
-                saver.put(C.Frame(i, 10.0 + i / 30, 10.0 + i / 30, img, False, i == 0))
+                saver.put(C.Frame(i, 10.0 + i / 30 - 0.03, 10.0 + i / 30, 10.0 + i / 30, img, False, i == 0))
             saver.close()
             seqs, times, warm = hp.read_frame_list(Path(d) / "frames")
             self.assertEqual(list(seqs), [0, 1, 2, 3])
