@@ -133,6 +133,10 @@ class ArgsTest(unittest.TestCase):
         self.assertEqual(hp.parse_args(["--audio-device", "15"]).gil_pulse, "off")
         self.assertEqual(hp.parse_args([]).gil_pulse, "on")
         self.assertEqual(hp.parse_args(["--audio-device", "15", "--gil-pulse", "ab"]).gil_pulse, "ab")
+        a = hp.parse_args(["--audio-device", "15", "--pulse-reference", "data/faz2/hands_o2-still_*.npz"])
+        self.assertEqual(a.pulse_reference, "data/faz2/hands_o2-still_*.npz")
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(hp.load_pulse_reference(str(Path(d) / "none_*.npz")))
         with contextlib.redirect_stderr(io.StringIO()):
             for bad in (["--exposure", "-14"], ["--exposure", "1"], ["--exposure", "fast"],
                         ["--scenario", "loss", "--stages", "a2"]):

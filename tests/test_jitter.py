@@ -234,29 +234,102 @@ class CameraAdditionsTest(unittest.TestCase):
 
 
 class CompareTest(unittest.TestCase):
-    def run_row(self, label, a2_noise):
-        stages = S.build("compare", ("a0", "a2"), reps=1, seconds=12.0)
+    def run_row(self, label, a1_noise):
+        stages = S.build("compare", ("a1", "a2", "aB"), reps=3, seconds=12.0)
+        a1 = []
+        t = 50.0 + max(stages[0].pause_s, S.FIRST_PAUSE_S)
+        for st in stages:
+            if st is not stages[0]:
+                t += st.pause_s
+            if st.kind == "a1":
+                a1.append((t, t + st.duration_s))
+            t += st.duration_s
         rng = np.random.default_rng(5)
-        t = 50.0 + max(stages[0].pause_s, S.FIRST_PAUSE_S) + stages[0].duration_s + stages[1].pause_s
-        a2 = (t, t + stages[1].duration_s)
-        a, meta = record(stages, lambda t: 480.0 + rng.normal(0, a2_noise if a2[0] <= t < a2[1] else 0.5))
+        a, meta = record(stages, lambda t: 480.0 + rng.normal(0, a1_noise if any(x <= t < y for x, y in a1)
+                                                              else 2.0))
         meta["label"] = label
         return HA.run_metrics(HA.summarize(a, meta), meta)
 
-    def test_rules_and_missing_values(self):
-        base = self.run_row("640", 2.0)
-        better = self.run_row("lower", 1.2)
-        rules = dict((r, ok) for r, _, ok in HA.compare_rules(base, better))
-        self.assertTrue(rules["rule c (resolution)"])
-        self.assertTrue(rules["rule d (exposure)"])
-        worse = dict((r, ok) for r, _, ok in HA.compare_rules(base, self.run_row("higher", 3.0)))
-        self.assertFalse(worse["rule c (resolution)"])
-        self.assertFalse(worse["rule d (exposure)"])
-        free = dict(base, label="free", a2_cents=math.nan, a2_detection=math.nan)
+    def rules(self, base, other):
+        return {r: ok for r, _, ok in HA.compare_rules(base, other)}
+
+    def test_rules_rest_on_a1(self):
+        base = self.run_row("640", 1.0)
+        self.assertLess(base["a1_spread"], HA.SPREAD_MAX)
+        self.assertEqual(base["aB_detection"], 1.0)
+        r = self.rules(base, self.run_row("lower", 0.6))
+        self.assertTrue(r["rule c conditions"])
+        self.assertTrue(r["rule c (resolution)"])
+        self.assertTrue(r["rule d (exposure)"])
+        r = self.rules(base, self.run_row("higher", 1.5))
+        self.assertFalse(r["rule c gain"])
+        self.assertFalse(r["rule c (resolution)"])
+        self.assertFalse(r["rule d (exposure)"])
+
+    def test_spread_detection_gain_and_missing_values(self):
+        base = self.run_row("640", 1.0)
+        same = dict(base, label="same")
+        # Spread over repeats above 20 %: neither rule decides.
+        r = self.rules(base, dict(same, a1_spread=0.45))
+        self.assertIsNone(r["rule c (resolution)"])
+        self.assertIsNone(r["rule d (exposure)"])
+        # No jitter gain but better detection over the reach: the owner's call.
+        r = self.rules(dict(base, aB_detection=0.95), same)
+        self.assertTrue(r["rule c conditions"])
+        self.assertIsNone(r["rule c (resolution)"])
+        # Conditions fail: slower by more than 5 ms.
+        r = self.rules(base, dict(same, a1_cents=base["a1_cents"] * 0.5,
+                                  frame_to_result_p50=base["frame_to_result_p50"] + 6.0))
+        self.assertFalse(r["rule c (resolution)"])
+        free = dict(base, label="free", a1_cents=math.nan, a1_detection=math.nan, a2_detection=math.nan,
+                    aB_detection=math.nan)
         text = HA.format_compare([base, free])
-        self.assertIn("rule c (resolution): a2 jitter x- ", text)
+        self.assertIn("rule c gain: a1 jitter x- ", text)
         self.assertNotIn("nan", text)
         self.assertIn("-> -", text)
+        text.encode("ascii")
+
+
+class AudioContextTest(unittest.TestCase):
+    def test_callbacks_next_to_inference_and_pulse_tails(self):
+        from theremin.gilpulse import PulseSchedule
+        stages = [S.Stage("x.1", "x", 20.0, "t", 5.0)]
+        a, meta = record(stages, lambda t: 480.0)
+        period = 256 / 48000
+        t0 = float(a["t_ready"][30])
+        at = t0 + np.arange(4000) * period
+        # Four callbacks missing (a 26.7 ms gap) around the inference of frame 300.
+        k = int(np.searchsorted(at, a["t_inf0"][300]))
+        at = np.delete(at, np.arange(k, k + 4))
+        a["audio_t"] = at
+        a["ui_t"] = np.arange(a["t_ready"][0], a["t_ready"][-1], 0.005)
+        meta["audio"] = {"period_s": period}
+        au = HA.audio_summary(a, meta)
+        self.assertEqual(len(au["gaps"]), 1)
+        g = au["gaps"][0]
+        self.assertAlmostEqual(g["interval_ms"], 5 * period * 1000, places=6)
+        self.assertAlmostEqual(g["inference_ms"], 12.0, places=3)
+        self.assertEqual(au["gaps_with_inference"], 1)
+        self.assertEqual(len(au["events"]), 1)
+        self.assertAlmostEqual(au["events"][0]["blocks"], 4.0, delta=0.1)
+        self.assertAlmostEqual(au["inference_share"], 12.0 / 33.33, delta=0.03)
+        self.assertEqual(au["tail_inside"][">20"], 1)
+        self.assertEqual(au["tail_outside"][">5"], 0)
+        # GIL pulse: one late wake-up inside an inference, listed first with that inference.
+        pt = np.arange(a["t_ready"][10], a["t_ready"][500], 0.0011)
+        pl = np.full(pt.size, 0.0002)
+        j = int(np.searchsorted(pt, a["t_inf0"][200]))
+        pl[j] = 0.0193
+        ps = HA.pulse_summary(pt, pl, a, PulseSchedule("on"))
+        self.assertEqual(ps["tail_inside"], {">5": 1, ">10": 1, ">15": 1, ">20": 0})
+        self.assertAlmostEqual(ps["top"][0]["late_ms"], 19.3, places=6)
+        self.assertAlmostEqual(ps["top"][0]["inference_ms"], 12.0, places=3)
+        s = HA.summarize(a, meta, (pt, pl), PulseSchedule("on"))
+        meta["pulse_reference"] = HA.pulse_reference(dict(s, pulse=ps), dict(meta, label="o2-still"))
+        text = HA.format_summary(s, meta)
+        self.assertIn("Audio callbacks next to inference", text)
+        self.assertIn("GIL pulse of o2-still (pulse on, no audio): inside inference max 19.30 ms", text)
+        self.assertIn("loss 4.00 blocks", text)
         text.encode("ascii")
 
 

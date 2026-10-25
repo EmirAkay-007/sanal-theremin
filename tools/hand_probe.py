@@ -142,12 +142,12 @@ def parse_args(argv=None) -> argparse.Namespace:
                         "ab (on/off every --pulse-period s)")
     p.add_argument("--pulse-period", type=float, default=gilpulse.AB_PERIOD_S)
     p.add_argument("--scenario", choices=("free",) + tuple(scenario_mod.SCENARIO_KINDS), default="free",
-                   help="guided stages (Phase 2 B): still = a0 a1 a2 aB, vibrato = b, compare = a0 a2 b "
-                        "(one camera setting per run, c / d), loss = e1 ... e5; free = no stages")
+                   help="guided stages (Phase 2 B): still = a0 a1 a2 aB, vibrato = b, compare = a1 a2 aB b "
+                        "(one camera setting per run, c / d; a0 with --stages), loss = e1 ... e5; free = no stages")
     p.add_argument("--stages", default=None,
                    help="still / compare / loss: comma-separated kinds to run, e.g. a1,a2,aB (default all)")
     p.add_argument("--reps", type=int, default=3,
-                   help="repetitions of a0 / a1 / a2 (compare: of a2), rounds of b (default 3)")
+                   help="repetitions of a0 / a1 / a2 (compare: of a1 and a2), rounds of b (default 3)")
     p.add_argument("--stage-seconds", type=float, default=None,
                    help="override the stage length (quick trial only; measurements use the defaults)")
     p.add_argument("--exposure", type=parse_exposure, default=None,
@@ -159,6 +159,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--audio-device", type=int, default=None, metavar="N",
                    help="scenario f: run the Phase 1 AudioEngine silent (amplitude 0) on output device N in "
                         "this process; LOST / events / intervals reported as in Phase 1")
+    p.add_argument("--pulse-reference", default=None, metavar="FILE",
+                   help="with --audio-device: a pulse-on run (.npz, glob: the newest match) whose GIL pulse "
+                        "numbers are printed next to the audio callbacks")
     p.add_argument("--label", default=None, help="name part of the record files (default: the scenario)")
     p.add_argument("--out", type=Path, default=DEFAULT_OUT)
     p.add_argument("--no-save", action="store_true", help="do not write the record")
@@ -593,6 +596,11 @@ def live_main(args) -> int:
         ms = "" if args.exposure == "auto" else f" ({camera_mod.exposure_ms(args.exposure):.1f} ms)"
         print(f"Exposure {args.exposure}{ms}: set {e}; restored to {args.restore_exposure} on exit")
 
+    pulse_ref = None
+    if args.pulse_reference:
+        pulse_ref = load_pulse_reference(args.pulse_reference)
+        if pulse_ref is None:
+            print(f"WARNING: --pulse-reference {args.pulse_reference}: no pulse-on run found", file=sys.stderr)
     audio = None
     if args.audio_device is not None:
         audio = SilentAudio(args.audio_device)
@@ -696,6 +704,13 @@ def live_main(args) -> int:
         "ui_times_dropped": ui_times.dropped,
     }
     arrays["ui_t"] = ui_times.array()
+    if audio is not None:
+        meta["audio"] = {"period_s": audio.period_s}
+        if audio.collector.origin is not None:
+            # Absolute perf_counter times, the clock of the hand record.
+            arrays["audio_t"] = audio.collector.arrays()[0] + audio.collector.origin
+    if pulse_ref is not None:
+        meta["pulse_reference"] = pulse_ref
     if runner is not None:
         meta["scenario"] = {"name": args.scenario, "stages": [list(st) for st in runner.stages],
                             "settle_s": scenario_mod.SETTLE_S, "completed": runner.completed,
@@ -715,7 +730,7 @@ def live_main(args) -> int:
         print(f"  exposure restored to {r['mode']}: {'OK' if r['restored'] else 'FAILED'} (EXPOSURE now "
               f"{r['exposure_read']:g}, at start {r['value_before']:g}); check the driver dialog")
     if audio is not None:
-        meta["audio"] = audio.report(args.label, stamp, None if args.no_save else args.out)
+        meta["audio"].update(audio.report(args.label, stamp, None if args.no_save else args.out))
     if not args.no_save:
         meta["summary"] = summary
         arrays["pulse_t"], arrays["pulse_late"] = pt, pl
@@ -741,6 +756,7 @@ class SilentAudio:
         self.collector = StatsCollector(self.engine.ring)
         self.device = device
         self.switch_ms = SWITCH_INTERVAL_S * 1000.0
+        self.period_s = self.engine.blocksize / self.engine.samplerate
         self.latency = None
         self.stop_reached = None
 
@@ -772,6 +788,22 @@ class SilentAudio:
 
 
 # --- reanalyze -----------------------------------------------------------------------
+
+def load_pulse_reference(pattern: str) -> dict | None:
+    hits = sorted(glob.glob(pattern), key=lambda x: Path(x).stat().st_mtime)
+    for path in reversed(hits or [pattern]):
+        try:
+            arrays, meta = handrec.load(Path(path))
+        except (OSError, ValueError):
+            continue
+        sched = PulseSchedule(**meta["gil_pulse"]) if meta.get("gil_pulse") else PulseSchedule("off")
+        pulse = (arrays.get("pulse_t", np.empty(0)), arrays.get("pulse_late", np.empty(0)))
+        ref = hand_analysis.pulse_reference(hand_analysis.summarize(arrays, meta, pulse, sched), meta)
+        if ref is not None:
+            ref["file"] = str(path)
+            return ref
+    return None
+
 
 def expand(patterns: list[str]) -> list[Path]:
     out: list[Path] = []

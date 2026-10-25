@@ -35,9 +35,10 @@ class StagesTest(unittest.TestCase):
 
     def test_compare_scenario(self):
         st = S.build("compare", reps=2)
-        self.assertEqual([s.name for s in st], ["a0.1", "a2.1", "a2.2", "b1.vib", "b1.steady"])
+        self.assertEqual([s.name for s in st], ["a1.1", "a1.2", "a2.1", "a2.2", "aB", "b1.vib", "b1.steady"])
+        st = S.build("compare", ("a0", "a1"), 1)
+        self.assertEqual([s.name for s in st], ["a0.1", "a1.1"])
         self.assertEqual(st[1].pause_s, 15.0)              # time to take the reference away
-        self.assertEqual([s.name for s in S.build("compare", ("a0", "a2"), 1)], ["a0.1", "a2.1"])
 
     def test_loss_scenario(self):
         st = S.build("loss")

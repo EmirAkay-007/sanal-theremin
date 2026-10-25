@@ -103,14 +103,22 @@ def vibrato_stages(rounds: int = 3, seconds: float = 10.0) -> list[Stage]:
     return out
 
 
-def compare_stages(kinds=("a0", "a2", "b"), reps: int = 3, seconds: float | None = None) -> list[Stage]:
-    """Scenarios c / d: a0 once, a2 reps times, one round of b (one setting per run)."""
+def compare_stages(kinds=("a1", "a2", "aB", "b"), reps: int = 3, seconds: float | None = None) -> list[Stage]:
+    """Scenarios c / d (one camera setting per run): a0 once if asked, a1 and a2 reps times,
+    aB, one round of b.
+
+    The rules of c and d rest on a1 (O2: spread over repeats 12 % for a1,
+    45 % for a2; docs/plan-faz2.md, section 8 c); a2 is reported as the
+    playing posture, aB gives the detection over the reach.
+    """
     out = []
     for kind in kinds:
         if kind == "a0":
             out += still_stages(("a0",), 1, seconds or 30.0)
-        elif kind == "a2":
-            out += still_stages(("a2",), reps, seconds or 30.0)
+        elif kind in ("a1", "a2"):
+            out += still_stages((kind,), reps, seconds or 30.0)
+        elif kind == "aB":
+            out += still_stages(("aB",))
         elif kind == "b":
             out += vibrato_stages(1, seconds or 10.0)
     # The real hand after the reference: 15 s to take it away.
@@ -134,9 +142,11 @@ def loss_stages(kinds=tuple(k for k, *_ in LOSS_STAGES), seconds: float | None =
 SCENARIO_KINDS = {
     "still": ("a0", "a1", "a2", "aB"),
     "vibrato": ("vib", "steady"),
-    "compare": ("a0", "a2", "b"),
+    "compare": ("a0", "a1", "a2", "aB", "b"),
     "loss": tuple(k for k, *_ in LOSS_STAGES),
 }
+# Kinds run when --stages is not given (compare: a0 only with a reference).
+DEFAULT_KINDS = dict(SCENARIO_KINDS, compare=("a1", "a2", "aB", "b"))
 # Scenarios whose stage kinds can be chosen (--stages).
 SELECTABLE = ("still", "compare", "loss")
 
@@ -148,7 +158,7 @@ def build(name: str, kinds: tuple[str, ...] | None = None, reps: int = 3,
     if name == "vibrato":
         return vibrato_stages(reps, seconds or 10.0)
     if name == "compare":
-        return compare_stages(kinds or SCENARIO_KINDS["compare"], reps, seconds)
+        return compare_stages(kinds or DEFAULT_KINDS["compare"], reps, seconds)
     if name == "loss":
         return loss_stages(kinds or SCENARIO_KINDS["loss"], seconds)
     raise ValueError(f"unknown scenario {name!r}")
