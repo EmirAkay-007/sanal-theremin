@@ -13,6 +13,11 @@ callback as (t, kind, text) with kind "stage_start", "stage_end" or
 into (name, kind, t0, t1) for the analysis. The first SETTLE_S of every
 stage is left out there (the hand settles after the instruction).
 
+Some stages give cues on screen at fixed times (e3 CROSS, e4 OUT / IN):
+Stage.cues cycles every Stage.cue_s from the stage start; each cue is an
+event "cue" with text "<stage>:<cue>" at its planned time, and
+Status.cue is the cue shown for CUE_SHOW_S after it.
+
 Keys (UI thread): S starts the scenario, P holds it (a running stage is
 aborted and repeated after P again).
 
@@ -25,6 +30,7 @@ from typing import Callable, NamedTuple
 
 SETTLE_S = 1.0
 FIRST_PAUSE_S = 5.0
+CUE_SHOW_S = 1.5
 
 
 class Stage(NamedTuple):
@@ -33,6 +39,8 @@ class Stage(NamedTuple):
     duration_s: float
     text: str           # instruction, English and ASCII
     pause_s: float = 5.0
+    cues: tuple = ()        # shown in turn every cue_s seconds (e3, e4)
+    cue_s: float = 0.0
 
 
 # Two hands in view in every a / b stage, as in playing: the right hand
@@ -50,7 +58,22 @@ _TEXT = {
     "aB": f"RIGHT hand: move slowly towards the camera and back, twice. {LEFT_REST}",
     "vib": f"RIGHT hand: vibrato, a small fast side-to-side shake. {LEFT_REST}",
     "steady": f"RIGHT hand: hold still at the same place. {LEFT_REST}",
+    "e1": "Play: both hands move as when playing. RIGHT hand in the right half, LEFT in the left.",
+    "e2": "Both hands side by side close to the middle line, palms to the camera, small movements.",
+    "e3": ("At CROSS: move the RIGHT hand into the left half and the LEFT hand into the right half, "
+           "hold 2 s, then back."),
+    "e4": "RIGHT hand: at OUT take it out of view (down), at IN bring it back to playing position.",
+    "e5": "RIGHT hand: fast sweeps from side to side across the right half. LEFT hand still.",
 }
+
+# Scenario e (docs/plan-faz2.md, section 8 e): (kind, seconds, cues, cue every s).
+LOSS_STAGES = (
+    ("e1", 60.0, (), 0.0),
+    ("e2", 30.0, (), 0.0),
+    ("e3", 40.0, ("CROSS",), 7.0),          # 5 cues at 7 ... 35 s
+    ("e4", 40.0, ("OUT", "IN"), 3.8),       # 5 x OUT / IN, the last IN at 38 s
+    ("e5", 30.0, (), 0.0),
+)
 
 
 def still_stages(kinds=("a0", "a1", "a2", "aB"), reps: int = 3, seconds: float = 30.0) -> list[Stage]:
@@ -80,10 +103,42 @@ def vibrato_stages(rounds: int = 3, seconds: float = 10.0) -> list[Stage]:
     return out
 
 
+def compare_stages(kinds=("a0", "a2", "b"), reps: int = 3, seconds: float | None = None) -> list[Stage]:
+    """Scenarios c / d: a0 once, a2 reps times, one round of b (one setting per run)."""
+    out = []
+    for kind in kinds:
+        if kind == "a0":
+            out += still_stages(("a0",), 1, seconds or 30.0)
+        elif kind == "a2":
+            out += still_stages(("a2",), reps, seconds or 30.0)
+        elif kind == "b":
+            out += vibrato_stages(1, seconds or 10.0)
+    # The real hand after the reference: 15 s to take it away.
+    for i in range(1, len(out)):
+        if out[i - 1].kind == "a0" and out[i].kind != "a0":
+            out[i] = out[i]._replace(pause_s=15.0)
+    return out
+
+
+def loss_stages(kinds=tuple(k for k, *_ in LOSS_STAGES), seconds: float | None = None) -> list[Stage]:
+    """Scenario e: e1 ... e5, each once."""
+    out = []
+    for kind, dur, cues, every in LOSS_STAGES:
+        if kind in kinds:
+            d = seconds or dur
+            out.append(Stage(kind, kind, d, _TEXT[kind], 8.0 if out else 5.0, cues,
+                             every * d / dur if cues else 0.0))
+    return out
+
+
 SCENARIO_KINDS = {
     "still": ("a0", "a1", "a2", "aB"),
     "vibrato": ("vib", "steady"),
+    "compare": ("a0", "a2", "b"),
+    "loss": tuple(k for k, *_ in LOSS_STAGES),
 }
+# Scenarios whose stage kinds can be chosen (--stages).
+SELECTABLE = ("still", "compare", "loss")
 
 
 def build(name: str, kinds: tuple[str, ...] | None = None, reps: int = 3,
@@ -92,7 +147,23 @@ def build(name: str, kinds: tuple[str, ...] | None = None, reps: int = 3,
         return still_stages(kinds or SCENARIO_KINDS["still"], reps, seconds or 30.0)
     if name == "vibrato":
         return vibrato_stages(reps, seconds or 10.0)
+    if name == "compare":
+        return compare_stages(kinds or SCENARIO_KINDS["compare"], reps, seconds)
+    if name == "loss":
+        return loss_stages(kinds or SCENARIO_KINDS["loss"], seconds)
     raise ValueError(f"unknown scenario {name!r}")
+
+
+def cue_times(stage: Stage, t0: float) -> list[tuple[float, str]]:
+    """Planned cues of a stage started at t0: [(t, cue)], strictly inside the stage."""
+    if not stage.cues or stage.cue_s <= 0:
+        return []
+    out = []
+    k = 1
+    while k * stage.cue_s < stage.duration_s - 1e-9:
+        out.append((t0 + k * stage.cue_s, stage.cues[(k - 1) % len(stage.cues)]))
+        k += 1
+    return out
 
 
 def total_s(stages: list[Stage]) -> float:
@@ -105,6 +176,7 @@ class Status(NamedTuple):
     stage: Stage | None
     remaining_s: float      # of the pause or the stage
     done: int               # stages completed
+    cue: str = ""           # cue on screen now ("" = none)
 
 
 class Runner:
@@ -119,6 +191,8 @@ class Runner:
         self.t_phase_end = 0.0
         self.completed: list[str] = []
         self.aborted: list[str] = []
+        self._cues: list[tuple[float, str]] = []
+        self._cue_shown = ("", -1.0)
 
     def _emit(self, t: float, kind: str, name: str) -> None:
         if self.on_event is not None:
@@ -138,6 +212,7 @@ class Runner:
                 name = self.stages[self.index].name
                 self.aborted.append(name)
                 self._emit(t, "stage_abort", name)
+                self._cues = []
             self.phase = "hold"
         elif self.phase == "hold":
             self._pause(t, self.stages[self.index].pause_s)
@@ -151,17 +226,29 @@ class Runner:
                 start = self.t_phase_end
                 self.t_phase_end = start + stage.duration_s
                 self._emit(start, "stage_start", stage.name)
+                self._cues = cue_times(stage, start)
+                continue
+            self._fire_cues(stage, self.t_phase_end)
+            self._emit(self.t_phase_end, "stage_end", stage.name)
+            self.completed.append(stage.name)
+            self.index += 1
+            if self.index >= len(self.stages):
+                self.phase = "done"
             else:
-                self._emit(self.t_phase_end, "stage_end", stage.name)
-                self.completed.append(stage.name)
-                self.index += 1
-                if self.index >= len(self.stages):
-                    self.phase = "done"
-                else:
-                    self._pause(self.t_phase_end, self.stages[self.index].pause_s)
+                self._pause(self.t_phase_end, self.stages[self.index].pause_s)
         stage = self.stages[self.index] if self.index < len(self.stages) else None
+        if self.phase == "stage":
+            self._fire_cues(stage, t)
         remaining = max(0.0, self.t_phase_end - t) if self.phase in ("pause", "stage") else 0.0
-        return Status(self.phase, self.index, stage, remaining, len(self.completed))
+        text, at = self._cue_shown
+        cue = text if self.phase == "stage" and at <= t < at + CUE_SHOW_S else ""
+        return Status(self.phase, self.index, stage, remaining, len(self.completed), cue)
+
+    def _fire_cues(self, stage: Stage, t: float) -> None:
+        while self._cues and self._cues[0][0] <= t:
+            at, cue = self._cues.pop(0)
+            self._emit(at, "cue", f"{stage.name}:{cue}")
+            self._cue_shown = (cue, at)
 
 
 def stage_intervals(events: list[dict], stages: list[Stage] | None = None

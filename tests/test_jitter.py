@@ -215,5 +215,50 @@ class UiSummaryTest(unittest.TestCase):
         self.assertIn("VALID", text)
 
 
+class CameraAdditionsTest(unittest.TestCase):
+    def test_interval_steps(self):
+        x = np.array([33.0, 34.0, 33.5, 40.2, 49.0, 67.0, 101.0, 33.4])
+        st = HA.interval_steps(x)
+        self.assertEqual(list(st), ["33.3", "40.0", "50.0", "66.7", "100.0"])
+        self.assertAlmostEqual(st["33.3"], 4 / 8)
+        self.assertAlmostEqual(sum(st.values()), 1.0)
+        self.assertEqual(HA.interval_steps(np.array([np.nan])), {})
+
+    def test_brightness_flicker_peak(self):
+        # 100 Hz flicker seen at 30 fps aliases to 10 Hz (H10).
+        t = np.arange(0, 20, 1 / FPS)
+        b = 100.0 + 1.5 * np.sin(2 * np.pi * 10.0 * t)
+        bs = HA.brightness_spectrum(t, b)
+        self.assertAlmostEqual(bs["peak_hz"], 10.0, delta=0.26)
+        self.assertAlmostEqual(bs["rms_8_12"], 1.5 / math.sqrt(2), delta=0.02)
+
+
+class CompareTest(unittest.TestCase):
+    def run_row(self, label, a2_noise):
+        stages = S.build("compare", ("a0", "a2"), reps=1, seconds=12.0)
+        rng = np.random.default_rng(5)
+        t = 50.0 + max(stages[0].pause_s, S.FIRST_PAUSE_S) + stages[0].duration_s + stages[1].pause_s
+        a2 = (t, t + stages[1].duration_s)
+        a, meta = record(stages, lambda t: 480.0 + rng.normal(0, a2_noise if a2[0] <= t < a2[1] else 0.5))
+        meta["label"] = label
+        return HA.run_metrics(HA.summarize(a, meta), meta)
+
+    def test_rules_and_missing_values(self):
+        base = self.run_row("640", 2.0)
+        better = self.run_row("lower", 1.2)
+        rules = dict((r, ok) for r, _, ok in HA.compare_rules(base, better))
+        self.assertTrue(rules["rule c (resolution)"])
+        self.assertTrue(rules["rule d (exposure)"])
+        worse = dict((r, ok) for r, _, ok in HA.compare_rules(base, self.run_row("higher", 3.0)))
+        self.assertFalse(worse["rule c (resolution)"])
+        self.assertFalse(worse["rule d (exposure)"])
+        free = dict(base, label="free", a2_cents=math.nan, a2_detection=math.nan)
+        text = HA.format_compare([base, free])
+        self.assertIn("rule c (resolution): a2 jitter x- ", text)
+        self.assertNotIn("nan", text)
+        self.assertIn("-> -", text)
+        text.encode("ascii")
+
+
 if __name__ == "__main__":
     unittest.main()

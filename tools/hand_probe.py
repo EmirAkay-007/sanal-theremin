@@ -112,6 +112,18 @@ def parse_resolution(text: str) -> tuple[int, int]:
     return w, h
 
 
+def parse_exposure(text: str):
+    if text == "auto":
+        return "auto"
+    try:
+        v = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("exposure must be auto or an integer such as -6") from None
+    if not -13 <= v <= 0:
+        raise argparse.ArgumentTypeError("exposure (log2 seconds) must be in -13 ... 0")
+    return v
+
+
 def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--device", type=int, default=0, help="camera index (default 0)")
@@ -125,17 +137,28 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--duration", type=float, default=120.0,
                    help=f"seconds after the warm-up; 0 = until q (record capacity {MAX_DURATION_S:g} s)")
     p.add_argument("--model", type=Path, default=model.DEFAULT_MODEL_PATH)
-    p.add_argument("--gil-pulse", choices=gilpulse.MODES, default="on",
-                   help="GIL pulse: on (default), off, ab (on/off every --pulse-period s)")
+    p.add_argument("--gil-pulse", choices=gilpulse.MODES, default=None,
+                   help="GIL pulse: on (default), off (default with --audio-device), "
+                        "ab (on/off every --pulse-period s)")
     p.add_argument("--pulse-period", type=float, default=gilpulse.AB_PERIOD_S)
     p.add_argument("--scenario", choices=("free",) + tuple(scenario_mod.SCENARIO_KINDS), default="free",
-                   help="guided stages (Phase 2 B): still = a0 a1 a2 aB, vibrato = b; free = no stages")
+                   help="guided stages (Phase 2 B): still = a0 a1 a2 aB, vibrato = b, compare = a0 a2 b "
+                        "(one camera setting per run, c / d), loss = e1 ... e5; free = no stages")
     p.add_argument("--stages", default=None,
-                   help="still only: comma-separated kinds to run, e.g. a1,a2,aB (default all)")
+                   help="still / compare / loss: comma-separated kinds to run, e.g. a1,a2,aB (default all)")
     p.add_argument("--reps", type=int, default=3,
-                   help="repetitions of a0 / a1 / a2, rounds of b (default 3)")
+                   help="repetitions of a0 / a1 / a2 (compare: of a2), rounds of b (default 3)")
     p.add_argument("--stage-seconds", type=float, default=None,
                    help="override the stage length (quick trial only; measurements use the defaults)")
+    p.add_argument("--exposure", type=parse_exposure, default=None,
+                   help="DSHOW: auto or a fixed exposure in log2 seconds (-6 = 15.6 ms, -7 = 7.8 ms); "
+                        "restored on exit")
+    p.add_argument("--restore-exposure", choices=("auto", "manual"), default="auto",
+                   help="after --exposure: back to Auto (default; the driver showed Auto in O1) or to "
+                        "the value read at start with the Manual flag")
+    p.add_argument("--audio-device", type=int, default=None, metavar="N",
+                   help="scenario f: run the Phase 1 AudioEngine silent (amplitude 0) on output device N in "
+                        "this process; LOST / events / intervals reported as in Phase 1")
     p.add_argument("--label", default=None, help="name part of the record files (default: the scenario)")
     p.add_argument("--out", type=Path, default=DEFAULT_OUT)
     p.add_argument("--no-save", action="store_true", help="do not write the record")
@@ -145,6 +168,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--running-mode", default="video,live_stream,image",
                    help="replay only: comma-separated modes (default all three)")
     p.add_argument("--reanalyze", nargs="+", metavar="FILE", help="saved .npz runs (globs allowed)")
+    p.add_argument("--compare", nargs="+", metavar="FILE",
+                   help="saved runs side by side, the first is the reference (scenarios c, d; Power Line)")
     args = p.parse_args(argv)
     if args.duration < 0:
         p.error("--duration must be >= 0")
@@ -156,14 +181,17 @@ def parse_args(argv=None) -> argparse.Namespace:
         if args.stages:
             kinds = tuple(k.strip() for k in args.stages.split(",") if k.strip())
             bad = [k for k in kinds if k not in scenario_mod.SCENARIO_KINDS[args.scenario]]
-            if args.scenario != "still" or bad or not kinds:
-                p.error(f"--stages: only with --scenario still, kinds from "
-                        f"{scenario_mod.SCENARIO_KINDS['still']}")
+            if args.scenario not in scenario_mod.SELECTABLE or bad or not kinds:
+                p.error(f"--stages: with --scenario {'/'.join(scenario_mod.SELECTABLE)}, kinds from "
+                        f"{scenario_mod.SCENARIO_KINDS.get(args.scenario)}")
         args.stage_list = scenario_mod.build(args.scenario, kinds, args.reps, args.stage_seconds)
     elif args.stages:
-        p.error("--stages needs --scenario still")
+        p.error("--stages needs --scenario still, compare or loss")
     if args.label is None:
         args.label = args.scenario
+    if args.gil_pulse is None:
+        # The pulse competes with the audio callback for the GIL (correction 1): off in f.
+        args.gil_pulse = "off" if args.audio_device is not None else "on"
     if args.pulse_period <= 0:
         p.error("--pulse-period must be positive")
     modes = [m.strip() for m in args.running_mode.split(",") if m.strip()]
@@ -458,6 +486,9 @@ def scenario_banner(st: scenario_mod.Status | None, total: int, elapsed: float, 
     if st.phase == "pause":
         return (f"GET READY  {stage.name}  {math.ceil(st.remaining_s):.0f}", YELLOW), \
             [(f"stage {head}, {stage.duration_s:.0f} s", DIM)] + small
+    if st.cue:
+        return (f"{st.cue}   {stage.name}  {math.ceil(st.remaining_s):.0f} s", RED), \
+            [(f"stage {head}", DIM)] + small
     return (f"{stage.name}  {math.ceil(st.remaining_s):.0f} s", GREEN), [(f"stage {head}", DIM)] + small
 
 
@@ -550,6 +581,25 @@ def live_main(args) -> int:
     print("Settings read back: " + ", ".join(f"{k} {v}" for k, v in cam_info["settings_before"].items()))
     size = (int(cam_info["settings_before"]["FRAME_WIDTH"]) or w,
             int(cam_info["settings_before"]["FRAME_HEIGHT"]) or h)
+    if args.exposure is not None:
+        try:
+            cam_info["exposure_set"] = camera_mod.set_exposure(cv2, cap, cam_info["backend"], args.exposure)
+        except ValueError as exc:
+            cap.release()
+            tracker.close()
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        e = cam_info["exposure_set"]
+        ms = "" if args.exposure == "auto" else f" ({camera_mod.exposure_ms(args.exposure):.1f} ms)"
+        print(f"Exposure {args.exposure}{ms}: set {e}; restored to {args.restore_exposure} on exit")
+
+    audio = None
+    if args.audio_device is not None:
+        audio = SilentAudio(args.audio_device)
+        print(f"Audio: silent AudioEngine on [{args.audio_device}], amplitude 0, switchinterval "
+              f"{audio.switch_ms:g} ms; GIL pulse {args.gil_pulse}")
+        if args.gil_pulse != "off":
+            print("  WARNING: the GIL pulse competes with the audio callback (correction 1); f uses off")
 
     runner = None
     if args.stage_list:
@@ -594,11 +644,15 @@ def live_main(args) -> int:
         pulse.start()
         reason = "error"
         try:
+            if audio is not None:
+                audio.start()
             reason = run_ui(cv2, painter, cam, loop, recorder, tinfo, args.gil_pulse, args.duration, area,
                             runner, ui_times)
         except KeyboardInterrupt:
             reason = "Ctrl+C"
         finally:
+            if audio is not None:
+                audio.stop()
             pulse.stop()
             loop.stop()
             loop.join(2.0)
@@ -606,6 +660,11 @@ def live_main(args) -> int:
             cam.join(2.0)
             pulse.join(2.0)
             settings_after = camera_mod.read_settings(cv2, cap)
+            if args.exposure is not None:
+                cam_info["exposure_restore"] = camera_mod.restore_exposure(
+                    cv2, cap, cam_info["backend"], args.restore_exposure,
+                    cam_info["settings_before"]["EXPOSURE"])
+                cam_info["settings_restored"] = camera_mod.read_settings(cv2, cap)
             cap.release()
             tracker.close()
             if saver:
@@ -617,7 +676,9 @@ def live_main(args) -> int:
     arrays = recorder.arrays()
     pt, pl = pulse.arrays()
     cam_info["settings_after"] = settings_after
-    changed = {k: (cam_info["settings_before"][k], v) for k, v in settings_after.items()
+    # With --exposure the end state is the one after the restore.
+    final = cam_info.get("settings_restored", settings_after)
+    changed = {k: (cam_info["settings_before"][k], v) for k, v in final.items()
                if cam_info["settings_before"].get(k) != v}
     meta = {
         "tool": TOOL_VERSION, "label": args.label, "stamp": stamp, "t0": t0, "stop_reason": reason,
@@ -649,12 +710,65 @@ def live_main(args) -> int:
         print("  This run saved frames: its timing is not a measurement.")
     if recorder.overflow:
         print(f"  WARNING: record full, {recorder.overflow} frames not stored")
+    if args.exposure is not None:
+        r = cam_info["exposure_restore"]
+        print(f"  exposure restored to {r['mode']}: {'OK' if r['restored'] else 'FAILED'} (EXPOSURE now "
+              f"{r['exposure_read']:g}, at start {r['value_before']:g}); check the driver dialog")
+    if audio is not None:
+        meta["audio"] = audio.report(args.label, stamp, None if args.no_save else args.out)
     if not args.no_save:
         meta["summary"] = summary
         arrays["pulse_t"], arrays["pulse_late"] = pt, pl
         base = handrec.save(args.out / f"hands_{args.label}_{stamp}", arrays, meta)
         print(f"  raw data: {base}.npz / .json", flush=True)
     return 0 if not (cam.error or loop.error) else 1
+
+
+# --- silent audio engine (scenario f) ---------------------------------------------------
+
+class SilentAudio:
+    """Phase 1 AudioEngine at amplitude 0 in this process, with its callback statistics.
+
+    Same engine, stream settings and switch interval (1 ms) as Phase 1; the
+    report and the .npz / .json are the Phase 1 ones (engine_probe
+    --reanalyze reads them).
+    """
+
+    def __init__(self, device: int) -> None:
+        from theremin.audio.engine import SWITCH_INTERVAL_S, AudioEngine
+        from theremin.audio.stats import StatsCollector
+        self.engine = AudioEngine(device=device)        # params start at amplitude 0
+        self.collector = StatsCollector(self.engine.ring)
+        self.device = device
+        self.switch_ms = SWITCH_INTERVAL_S * 1000.0
+        self.latency = None
+        self.stop_reached = None
+
+    def start(self) -> None:
+        self.collector.start()
+        self.engine.start()
+        self.latency = self.engine.stream_latency
+
+    def stop(self) -> None:
+        if self.engine.stream is not None:
+            self.stop_reached = self.engine.stop()
+        self.collector.stop()
+
+    def report(self, label: str, stamp: str, out: Path | None) -> dict:
+        from theremin.audio import report as audio_report
+        summary = self.collector.summary(audio_report.PERIOD_S)
+        counters = self.engine.counters()
+        info = {"load": "hand probe (camera + MediaPipe + UI), silent", "device": self.device,
+                "stream_latency_ms": None if self.latency is None else round(self.latency * 1000, 2),
+                "switch_interval_ms": self.switch_ms, "level_db": None, "stop_reached": self.stop_reached}
+        print(audio_report.format_report(f"hands-{label}", summary, counters, info), flush=True)
+        doc = {"lost_blocks": summary.blocks.lost, "events": len(summary.events),
+               "verdicts": audio_report.verdicts(summary)}
+        if out is not None:
+            base = audio_report.save(out, f"hands-{label}", stamp, self.collector, summary, counters, info)
+            print(f"  audio raw data: {base}.npz / .json (engine_probe --reanalyze)", flush=True)
+            doc["file"] = str(base)
+        return doc
 
 
 # --- reanalyze -----------------------------------------------------------------------
@@ -820,10 +934,31 @@ def replay_main(args) -> int:
     return 0
 
 
+def compare(patterns: list[str]) -> int:
+    rows = []
+    for path in expand(patterns):
+        try:
+            arrays, meta = handrec.load(path)
+        except (OSError, ValueError) as exc:
+            print(f"{path}: ERROR {exc}", file=sys.stderr)
+            return 1
+        sched = PulseSchedule(**meta["gil_pulse"]) if meta.get("gil_pulse") else PulseSchedule("off")
+        pulse = (arrays.get("pulse_t", np.empty(0)), arrays.get("pulse_late", np.empty(0)))
+        rows.append(hand_analysis.run_metrics(hand_analysis.summarize(arrays, meta, pulse, sched), meta))
+        print(f"  {meta.get('label', '?')}: {path}")
+    if len(rows) < 2:
+        print("ERROR: --compare needs at least two runs", file=sys.stderr)
+        return 1
+    print(hand_analysis.format_compare(rows))
+    return 0
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     if args.reanalyze:
         return reanalyze(args.reanalyze)
+    if args.compare:
+        return compare(args.compare)
     if args.replay_frames:
         return replay_main(args)
     return live_main(args)

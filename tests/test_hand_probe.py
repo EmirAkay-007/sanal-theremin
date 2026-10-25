@@ -122,6 +122,33 @@ class ArgsTest(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     hp.parse_args(bad)
 
+    def test_measurement_options(self):
+        a = hp.parse_args(["--scenario", "compare", "--stages", "a0,a2", "--reps", "2", "--exposure", "-6"])
+        self.assertEqual([st.name for st in a.stage_list], ["a0.1", "a2.1", "a2.2"])
+        self.assertEqual((a.exposure, a.restore_exposure), (-6, "auto"))
+        self.assertEqual(hp.parse_args(["--exposure", "auto"]).exposure, "auto")
+        self.assertEqual([st.kind for st in hp.parse_args(["--scenario", "loss"]).stage_list],
+                         ["e1", "e2", "e3", "e4", "e5"])
+        # The GIL pulse competes with the audio callback: off by default in f, on otherwise.
+        self.assertEqual(hp.parse_args(["--audio-device", "15"]).gil_pulse, "off")
+        self.assertEqual(hp.parse_args([]).gil_pulse, "on")
+        self.assertEqual(hp.parse_args(["--audio-device", "15", "--gil-pulse", "ab"]).gil_pulse, "ab")
+        with contextlib.redirect_stderr(io.StringIO()):
+            for bad in (["--exposure", "-14"], ["--exposure", "1"], ["--exposure", "fast"],
+                        ["--scenario", "loss", "--stages", "a2"]):
+                with self.assertRaises(SystemExit):
+                    hp.parse_args(bad)
+
+    def test_silent_audio_starts_at_amplitude_zero_and_saves_the_phase1_report(self):
+        audio = hp.SilentAudio(15)                 # not started: no sound card here
+        self.assertEqual(audio.engine.params.amp, 0.0)
+        self.assertEqual(audio.switch_ms, 1.0)
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+            doc = audio.report("o4-f", "20261025-000000", Path(d))
+            self.assertTrue(Path(doc["file"] + ".npz").exists())
+        self.assertIn("[hands-o4-f]", out.getvalue())
+        self.assertIn("mandatory_lost_blocks", doc["verdicts"])
+
     def test_module_import_does_not_load_cv2_or_mediapipe(self):
         code = (
             "import importlib.util, sys\n"

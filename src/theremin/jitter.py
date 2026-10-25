@@ -37,7 +37,7 @@ import math
 
 import numpy as np
 
-from theremin import features, scenario
+from theremin import features, handloss, scenario
 from theremin.mapping import PitchMap
 
 GRID_HZ = 30.0
@@ -307,6 +307,8 @@ def analyze(a: dict, meta: dict, key: str) -> dict | None:
     series = pitch_series(a, (w, h), key)
     stages = []
     for name, kind, t0, t1 in intervals:
+        if kind.startswith("e"):
+            continue                    # scenario e: theremin.handloss
         st = {"name": name, "kind": kind, "stats": stage_stats(series, t0, t1)}
         if kind == "aB":
             t = series["t"]
@@ -316,6 +318,8 @@ def analyze(a: dict, meta: dict, key: str) -> dict | None:
             st["size_p95"] = float(np.percentile(sz, 95)) if sz.size else math.nan
         stages.append(st)
     out = {"stages": stages, "width": w}
+    if any(k.startswith("e") for _, k, _, _ in intervals):
+        out["loss"] = handloss.analyze(a, meta, key, intervals, w, h)
     kinds = {s["kind"] for s in stages}
     if kinds & {"a0", "a1", "a2", "aB"}:
         out["still"] = still_summary(stages, w)
@@ -351,7 +355,12 @@ def _f(x: float, nd: int = 2) -> str:
 
 
 def format_scenario(s: dict) -> str:
-    lines = ["", "Scenario stages (first 1 s of each left out; px = mirrored image)"]
+    lines = []
+    if s.get("loss"):
+        lines.append(handloss.format_loss(s["loss"]))
+    if not s["stages"]:
+        return "\n".join(lines)
+    lines += ["", "Scenario stages (first 1 s of each left out; px = mirrored image)"]
     lines.append("  stage      frames   fps  detect  gap ms   palm x hf  palm y hf  9 x hf  size hf  "
                  "8-12 Hz palm x  bright sd")
     for st in s["stages"]:

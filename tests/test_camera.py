@@ -210,5 +210,40 @@ class SourceTest(unittest.TestCase):
         C.warning_text(19.96, 48.0).encode("ascii")
 
 
+class ExposureTest(unittest.TestCase):
+    def setUp(self):
+        self.cv2 = types.SimpleNamespace(CAP_PROP_AUTO_EXPOSURE=21, CAP_PROP_EXPOSURE=15)
+        self.cap = FakeCapture([])
+        self.cap.props[15] = -5.0                                  # driver value before the run
+
+    def test_units(self):
+        self.assertAlmostEqual(C.exposure_ms(-6), 15.625)
+        self.assertAlmostEqual(C.exposure_ms(-7), 7.8125)
+
+    def test_fixed_then_restore_auto(self):
+        before = self.cap.get(15)
+        r = C.set_exposure(self.cv2, self.cap, "dshow", -7)
+        self.assertEqual((r["set_manual"], r["set_value"], r["exposure_read"]), (True, True, -7.0))
+        self.assertEqual(self.cap.props[21], 0)                    # Manual flag first, then the value
+        self.assertEqual(self.cap.sets, [21, 15])
+        back = C.restore_exposure(self.cv2, self.cap, "dshow", "auto", before)
+        self.assertTrue(back["restored"])
+        self.assertEqual(self.cap.props[21], 1)
+
+    def test_restore_manual_value(self):
+        before = self.cap.get(15)
+        C.set_exposure(self.cv2, self.cap, "dshow", -6)
+        back = C.restore_exposure(self.cv2, self.cap, "dshow", "manual", before)
+        self.assertEqual((back["restored"], back["exposure_read"]), (True, -5.0))
+
+    def test_auto_and_other_backends(self):
+        r = C.set_exposure(self.cv2, self.cap, "dshow", "auto")
+        self.assertTrue(r["set_auto"])
+        self.assertNotIn("set_value", r)
+        with self.assertRaises(ValueError):
+            C.set_exposure(self.cv2, self.cap, "v4l2", -6)
+        self.assertEqual(C.restore_exposure(self.cv2, self.cap, "v4l2", "auto", -5.0), {"restored": False})
+
+
 if __name__ == "__main__":
     unittest.main()

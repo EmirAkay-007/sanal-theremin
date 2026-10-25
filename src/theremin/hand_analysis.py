@@ -36,6 +36,9 @@ from theremin import camera, features, jitter
 
 VALID_MIN_FPS = 28.0      # S9 (docs/kararlar.md): normal 28.8-29.9, broken 15-20 fps
 UI_STALL_S = 0.1          # 3 frames; the UI loop turns every ~5 ms
+# Frame interval steps: 60 Hz anti-flicker (8.33 ms multiples) 33.3 / 50 / 66.7,
+# 50 Hz (10 ms) 40 / 50 (H9, docs/plan-faz2.md d).
+INTERVAL_STEPS_MS = (33.3, 40.0, 50.0, 66.7, 100.0)
 
 
 def pct(x, q) -> float:
@@ -81,7 +84,36 @@ def camera_summary(a: dict, key: str = "t_grab") -> dict:
     out["brightness_mean"] = float(np.nanmean(b)) if b.size else math.nan
     out["brightness_min"] = float(np.nanmin(b)) if b.size else math.nan
     out["brightness_max"] = float(np.nanmax(b)) if b.size else math.nan
+    if t.size >= 2:
+        out["interval_steps"] = interval_steps(np.diff(t[~dup]) * 1000.0)
+        out["brightness_spectrum"] = brightness_spectrum(t[~dup], b[~dup])
     return out
+
+
+def interval_steps(intervals_ms: np.ndarray) -> dict[str, float]:
+    """Share of unique-frame intervals nearest to each step of INTERVAL_STEPS_MS (H9)."""
+    x = intervals_ms[np.isfinite(intervals_ms)]
+    if not x.size:
+        return {}
+    steps = np.asarray(INTERVAL_STEPS_MS)
+    nearest = np.argmin(np.abs(x[:, None] - steps[None, :]), axis=1)
+    return {f"{st:.1f}": float((nearest == k).mean()) for k, st in enumerate(steps)}
+
+
+def brightness_spectrum(t: np.ndarray, b: np.ndarray) -> dict:
+    """Frame brightness on a 30 Hz grid: sd, rms 8-12 Hz and the peak in 2-15 Hz (H10: 100 Hz -> ~10 Hz)."""
+    if t.size < 2:
+        return {}
+    g, _, _ = jitter.resample(t, b, float(t[0]), float(t[-1]))
+    if g is None:
+        return {}
+    f, p = jitter.welch(g)
+    if not f.size:
+        return {}
+    m = (f >= 2.0) & (f <= 15.0)
+    peak = float(f[m][np.argmax(p[m])])
+    return {"sd": jitter.sigma_detrended(g), "rms_8_12": math.sqrt(jitter.band_power(f, p, 8.0, 12.0)),
+            "peak_hz": peak, "peak_rms": math.sqrt(jitter.band_power(f, p, peak - 0.5, peak + 0.5))}
 
 
 def warning_seconds(events: list[dict], t_end: float) -> float:
@@ -242,6 +274,13 @@ def format_summary(s: dict, meta: dict) -> str:
                      f"{VALID_MIN_FPS:g} and camera warning 0 s)")
     lines.append(f"  brightness    : mean {c['brightness_mean']:.1f}, min {c['brightness_min']:.1f}, "
                  f"max {c['brightness_max']:.1f} (0-255)")
+    if c.get("interval_steps"):
+        lines.append("  interval steps: " + ", ".join(f"{k} ms {v * 100:.1f} %" for k, v in c["interval_steps"].items())
+                     + " (share of unique intervals nearest to each)")
+    bs = c.get("brightness_spectrum")
+    if bs:
+        lines.append(f"  brightness sd : {bs['sd']:.2f}, 8-12 Hz rms {bs['rms_8_12']:.3f}, peak 2-15 Hz "
+                     f"{bs['peak_hz']:.2f} Hz rms {bs['peak_rms']:.3f}")
     lines.append(f"  processed     : {t['processed']}, skipped (newer frame arrived) {t['skipped']}, "
                  f"timestamp bumps {t['ts_bumps']}")
     backend = cam.get("backend", "any")
@@ -279,4 +318,98 @@ def format_summary(s: dict, meta: dict) -> str:
             lines.append(f"    inference, pulse off: {_d(p['inference_pulse_off'])}")
     if s.get("scenario"):
         lines.append(jitter.format_scenario(s["scenario"]))
+    return "\n".join(lines)
+
+
+# --- comparison of runs (scenarios c and d) ----------------------------------------------
+
+C_JITTER_GAIN = 0.8       # 720p only if a2 jitter >= 20 % lower (S12, starting proposal)
+C_MAX_EXTRA_MS = 5.0      # ... and frame -> result at most +5 ms
+D_MIN_DETECTION = 0.99    # fixed exposure only if detection >= 99 %
+D_MAX_JITTER = 1.2        # ... and a2 jitter at most 1.2 x auto
+
+
+def run_metrics(s: dict, meta: dict) -> dict:
+    """Key numbers of one run for the side-by-side comparison."""
+    c, t = s["camera"], s["timing"]
+    cam = meta.get("camera", {})
+    w, h = meta.get("size", (math.nan, math.nan))
+    m = {
+        "label": meta.get("label", "?"), "size": f"{w}x{h}",
+        "exposure": (cam.get("exposure_set") or {}).get("requested", "driver"),
+        "unique_fps": c["unique_fps"], "valid": c.get("valid"),
+        "inference_p50": t["inference"]["p50"], "retrieve_p50": t["retrieve"]["p50"],
+        "frame_to_result_p50": t["frame_to_result"]["p50"],
+        "pitch_present": s["detection"]["pitch_present"],
+        "bright_rms_8_12": (c.get("brightness_spectrum") or {}).get("rms_8_12", math.nan),
+    }
+    steps = c.get("interval_steps") or {}
+    for st in INTERVAL_STEPS_MS:
+        m[f"step_{st:.1f}"] = steps.get(f"{st:.1f}", math.nan)        # H9: which fps steps
+    st = (s.get("scenario") or {}).get("still", {}).get("kinds", {})
+    for kind in ("a0", "a2"):
+        k = st.get(kind)
+        m[f"{kind}_px"] = k["palm_x"]["mean"] if k else math.nan
+        m[f"{kind}_cents"] = k["palm_x_cents"][0.625] if k else math.nan
+        m[f"{kind}_width_permille"] = k["palm_x"]["mean"] / w * 1000.0 if k and w else math.nan
+        m[f"{kind}_detection"] = k["detection_min"] if k else math.nan
+        m[f"{kind}_size_rel"] = k["size_relative"] if k else math.nan
+    stages = (s.get("scenario") or {}).get("stages", [])
+    sizes = [x["stats"]["size"]["mean"] for x in stages if x["kind"] == "a2" and x["stats"].get("size")]
+    m["a2_size_width"] = float(np.mean(sizes)) / w if sizes and w else math.nan
+    vb = (s.get("scenario") or {}).get("vibrato", {}).get("rounds", [])
+    m["b_amp_cents"] = vb[0]["palm"]["amplitude_cents"] if vb else math.nan
+    return m
+
+
+def _num(v, fmt: str) -> str:
+    return fmt.format(v) if v is not None and np.isfinite(v) else "-"
+
+
+def compare_rules(base: dict, other: dict) -> list[tuple[str, str, bool | None]]:
+    """Rules c and d of the plan (section 8); None when a number is missing (no a2 stage)."""
+    out = []
+    j0, j1 = base["a2_cents"], other["a2_cents"]
+    ratio = j1 / j0 if j0 and np.isfinite(j0) and np.isfinite(j1) else math.nan
+    extra = other["frame_to_result_p50"] - base["frame_to_result_p50"]
+    fps_ok = other["unique_fps"] >= VALID_MIN_FPS
+    c_ok = (ratio <= C_JITTER_GAIN and fps_ok and extra <= C_MAX_EXTRA_MS) if np.isfinite(ratio) else None
+    out.append(("rule c (resolution)", f"a2 jitter x{_num(ratio, '{:.2f}')} (<= {C_JITTER_GAIN:g}), unique fps "
+                f"{_num(other['unique_fps'], '{:.1f}')} (>= {VALID_MIN_FPS:g}), frame->result "
+                f"{_num(extra, '{:+.1f}')} ms (<= +{C_MAX_EXTRA_MS:g})", c_ok))
+    det = other["a2_detection"]
+    d_ok = (det >= D_MIN_DETECTION and ratio <= D_MAX_JITTER) if np.isfinite(ratio) and np.isfinite(det) else None
+    out.append(("rule d (exposure)", f"a2 detection {_num(det * 100, '{:.1f}')} % (>= {D_MIN_DETECTION * 100:g}), "
+                f"a2 jitter x{_num(ratio, '{:.2f}')} (<= {D_MAX_JITTER:g})", d_ok))
+    return out
+
+
+COMPARE_ROWS = (
+    ("size", "resolution", "{}"), ("exposure", "exposure", "{}"),
+    ("unique_fps", "unique fps", "{:.2f}"), ("valid", "valid (S9)", "{}"),
+    ("inference_p50", "inference p50 ms", "{:.2f}"), ("retrieve_p50", "retrieve() p50 ms", "{:.2f}"),
+    ("frame_to_result_p50", "frame->result p50 ms", "{:.2f}"),
+    ("pitch_present", "PITCH present", "{:.3f}"),
+    ("a0_px", "a0 palm x hf px", "{:.2f}"), ("a0_cents", "a0 palm x cent (0.625)", "{:.1f}"),
+    ("a2_px", "a2 palm x hf px", "{:.2f}"), ("a2_width_permille", "a2 palm x / width (1/1000)", "{:.2f}"),
+    ("a2_cents", "a2 palm x cent (0.625)", "{:.1f}"), ("a2_detection", "a2 detection (min)", "{:.3f}"),
+    ("a2_size_rel", "a2 size sigma rel.", "{:.4f}"), ("a2_size_width", "a2 hand size / width", "{:.3f}"),
+    ("b_amp_cents", "b vibrato A cent", "{:.1f}"), ("bright_rms_8_12", "brightness 8-12 Hz rms", "{:.3f}"),
+) + tuple((f"step_{st:.1f}", f"intervals ~{st:g} ms share", "{:.3f}") for st in INTERVAL_STEPS_MS)
+
+
+def format_compare(rows: list[dict]) -> str:
+    def cell(v, fmt):
+        if isinstance(v, str) or isinstance(v, bool) or v is None:
+            return "-" if v is None else str(v)
+        return _num(v, fmt)
+    width = max(14, *(len(r["label"]) for r in rows))
+    lines = ["Comparison (first run = reference; cents in the 0.625 region, so 640 and 1280 compare)",
+             "  " + " " * 26 + "".join(f"{r['label']:>{width + 2}}" for r in rows)]
+    for key, name, fmt in COMPARE_ROWS:
+        lines.append(f"  {name:<26}" + "".join(f"{cell(r[key], fmt):>{width + 2}}" for r in rows))
+    for r in rows[1:]:
+        for rule, text, ok in compare_rules(rows[0], r):
+            lines.append(f"  {r['label']} vs {rows[0]['label']}: {rule}: {text} -> "
+                         f"{'-' if ok is None else ('yes' if ok else 'no')}")
     return "\n".join(lines)

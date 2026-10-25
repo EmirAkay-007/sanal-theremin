@@ -33,6 +33,27 @@ class StagesTest(unittest.TestCase):
         self.assertEqual([s.kind for s in st], ["vib", "steady"] * 3)
         self.assertEqual(sum(s.duration_s for s in st), 60.0)
 
+    def test_compare_scenario(self):
+        st = S.build("compare", reps=2)
+        self.assertEqual([s.name for s in st], ["a0.1", "a2.1", "a2.2", "b1.vib", "b1.steady"])
+        self.assertEqual(st[1].pause_s, 15.0)              # time to take the reference away
+        self.assertEqual([s.name for s in S.build("compare", ("a0", "a2"), 1)], ["a0.1", "a2.1"])
+
+    def test_loss_scenario(self):
+        st = S.build("loss")
+        self.assertEqual([s.name for s in st], ["e1", "e2", "e3", "e4", "e5"])
+        self.assertEqual([s.duration_s for s in st], [60.0, 30.0, 40.0, 40.0, 30.0])
+        cues = {s.name: [c for _, c in S.cue_times(s, 0.0)] for s in st}
+        self.assertEqual(cues["e3"], ["CROSS"] * 5)
+        self.assertEqual(cues["e4"], ["OUT", "IN"] * 5)
+        self.assertAlmostEqual(S.cue_times(st[3], 0.0)[-1][0], 38.0)
+        self.assertEqual(cues["e1"], [])
+        # Shorter trial stages keep the same number of cues.
+        short = S.build("loss", ("e4",), seconds=10.0)[0]
+        self.assertEqual(len(S.cue_times(short, 0.0)), 10)
+        for s in st:
+            s.text.encode("ascii")
+
     def test_wrap(self):
         lines = S.wrap("one two three four five six", 9)
         self.assertEqual(lines, ["one two", "three", "four five", "six"])
@@ -77,6 +98,26 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(r.completed, ["x.1", "x.2"])
         self.assertEqual(S.stage_intervals(ev, self.stages),
                          [("x.1", "x", 55.0, 65.0), ("x.2", "x", 68.0, 78.0)])
+
+    def test_cues_are_events_at_planned_times(self):
+        stage = S.Stage("e4", "e4", 10.0, "t", 5.0, ("OUT", "IN"), 3.0)
+        r, ev = events_runner([stage])
+        r.start(0.0)
+        self.assertEqual(r.update(8.5).cue, "OUT")          # cue at 8, shown for CUE_SHOW_S
+        self.assertEqual(r.update(9.6).cue, "")
+        r.update(30.0)                                      # a stall: later cues still at their times
+        self.assertEqual([(e["t"], e["kind"], e["text"]) for e in ev],
+                         [(5.0, "stage_start", "e4"), (8.0, "cue", "e4:OUT"), (11.0, "cue", "e4:IN"),
+                          (14.0, "cue", "e4:OUT"), (15.0, "stage_end", "e4")])
+
+    def test_abort_drops_pending_cues(self):
+        stage = S.Stage("e3", "e3", 10.0, "t", 5.0, ("CROSS",), 4.0)
+        r, ev = events_runner([stage])
+        r.start(0.0)
+        r.update(6.0)
+        r.toggle_hold(6.0)
+        r.update(20.0)
+        self.assertEqual([e["kind"] for e in ev], ["stage_start", "stage_abort"])
 
     def test_kind_from_name_without_definitions(self):
         ev = [{"t": 1.0, "kind": "stage_start", "text": "b2.vib"},
