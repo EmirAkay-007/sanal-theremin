@@ -443,7 +443,7 @@ Plan: [plan-faz2.md](plan-faz2.md); rehber: [faz2.md](faz2.md). Geçerlilik: ça
 | Oturum | Tarih | Lamba tipi | Power Line Frequency | Kapak üst kenarı (cm) | Kamera–el (cm) | Referans el büyüklüğü (px) | Parlaklık ort. | Not |
 |---|---|---|---|---|---|---|---|---|
 | O1 | 2026-10-25 | LED | 60 Hz (şebeke 50 Hz) | ~27 (masadan) | 55–60 (yüz–kamera 45–50) | yok (yazıcı yok) | 91,2 | koyu üst; ölçekleme %125; sürücü: Backlight Comp 3, Exposure −6 (Auto), Gain 1, White Balance 4600 (Auto). Şablonda boş: prizde, güç modu, perde, tavan ışığı, yerleşim işaretlendi |
-| O2 | 2026-10-25 | … | … | … | … | yok (sabitleyecek bir şey bulunamadı) | … | O2 cevap şablonu (o2-sablon.txt) mesaja eklenmemişti; boş hücreler şablon gelince doldurulur |
+| O2 | 2026-10-25 ~22:00 | LED | 60 Hz | – | 55–60 | yok (sabitleyecek bir şey yok); anlık sağ el 77 px | – | ölçekleme %125; Low Light Compensation kapalı; yerleşim işaretlere göre; iki el çalma konumunda unique ≥ 28 fps, CAMERA SLOW yok; testler OK; `o2-ref` kaydı Emir'in kendi eliyle, referans değil; pencereye tıklanmadı (UI donması 0). Şablonda boş: prizde, güç modu, perde, tavan ışığı, üst rengi, P ile tekrarlanan aşamalar, masaya / laptopa dokunma, vibrato biçimi ve genişliği |
 
 ### O1 — kurulum, serbest çalıştırma, GIL nabzı (`tools/hand_probe.py`, PR A)
 

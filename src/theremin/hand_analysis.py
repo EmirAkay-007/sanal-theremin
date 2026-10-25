@@ -450,10 +450,11 @@ def pulse_reference(s: dict, meta: dict) -> dict | None:
 
 # --- comparison of runs (scenarios c and d) ----------------------------------------------
 
-# Rules of docs/plan-faz2.md, section 8 c / d (S12, starting proposals; revised after O2):
-# the jitter part rests on a1, whose spread over repeats was 12 % in O2 (a2: 45 %).
+# Rules of docs/plan-faz2.md, section 8 c / d (S12, starting proposals; revised after O2,
+# docs/kararlar.md O2-2 / O2-3): the jitter part rests on a1, whose spread over repeats
+# was 12 % in O2 (a2: 45 %).
 C_JITTER_GAIN = 0.8       # 720p gains if a1 jitter >= 20 % lower ...
-C_MAX_EXTRA_MS = 5.0      # ... and it must keep frame -> result within +5 ms,
+C_MAX_EXTRA_MS = 2.0      # ... and it must keep frame -> result within +2 ms (640 runs: 14.9-16.5 ms),
 D_MIN_DETECTION = 0.99    # ... and detection >= 99 % (a1, a2, aB); the same floor for exposure
 D_MAX_JITTER = 1.2        # fixed exposure: a1 jitter at most 1.2 x auto
 SPREAD_MAX = 0.2          # S12: spread over repeats above 20 % -> the rule is not discriminative

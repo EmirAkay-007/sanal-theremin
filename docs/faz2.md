@@ -389,7 +389,7 @@ Ne ölçüyoruz ([plan-faz2.md](plan-faz2.md) Bölüm 8 c ve d): 640×480 ile 12
 
 Her çalıştırma tek bir ayarla yapılır, karşılaştırmayı `--compare` kayıtlardan çıkarır (kamera açık kalmaz, ölçüm tekrarlanmaz). `--scenario compare` = a1 3 × 30 s, a2 3 × 30 s, aB 10 s, b 1 tur (10 s vib + 10 s steady), ~5 dk; S / P tuşları, şerit ve aşamalar O2'deki gibi (4.4, 4.5). Referans yok (O2), a0 yok.
 
-**O2'den sonra değişen (onayını bekliyor, [kararlar.md](kararlar.md) O2-2, O2-3):** kurallar a2'ye değil **a1'e** dayanıyor (O2'de tekrarlar arası yayılım a1 %12, a2 %45; a2 raporlanır, kurala girmez). Kural c önce şartlara bakar (fps, gecikme, tespit), sonra titreme kazancına. a1'in yayılımı her çalıştırmada yeniden ölçülür; > %20 ise kural `-` verir.
+**O2'den sonra değişen (onaylandı, [kararlar.md](kararlar.md) O2-2, O2-3):** kurallar a2'ye değil **a1'e** dayanıyor (O2'de tekrarlar arası yayılım a1 %12, a2 %45; a2 raporlanır, kurala girmez). Kural c önce şartlara bakar (fps, gecikme ≤ +2 ms, tespit), sonra titreme kazancına. a1'in yayılımı her çalıştırmada yeniden ölçülür; > %20 ise kural `-` verir.
 
 ### 5.1 Hazırlık (~8 dk)
 
@@ -414,9 +414,9 @@ python tools\hand_probe.py --compare data\faz2\hands_o3-c-640_*.npz data\faz2\ha
 ```
 
 **Kural c (başlangıç önerisi, O2 sonrası metin):** üç satır.
-- `rule c conditions`: benzersiz fps ≥ 28, kare → sonuç p50 farkı ≤ +5 ms, tespit (a1 / a2 / aB en düşüğü) ≥ %99.
+- `rule c conditions`: benzersiz fps ≥ 28, kare → sonuç p50 farkı ≤ +2 ms, tespit (a1 / a2 / aB en düşüğü) ≥ %99.
 - `rule c gain`: a1 titremesi (cent, 0,625 bölgesi) referansın ≤ 0,8 katı; yanında iki çalıştırmanın büyük yayılımı ve aB tespiti (erişim aralığı, uzak el).
-- `rule c (resolution)`: şartlar ve kazanç → `yes` (720p); şartlardan biri tutmazsa → `no` (640); şartlar tutup titreme kazancı yoksa ama aB tespiti yüksekse ya da yayılım > %20 ise → `-` (rakamlarla konuşulur).
+- `rule c (resolution)`: şartlar ve kazanç → `yes` (720p); şartlardan biri tutmazsa → `no` (640); şartlar tutup titreme kazancı yoksa ama aB tespiti yüksekse ya da yayılım > %20 ise → `-` (rakamlarla konuşulur: aB "belirgin yüksek" mi, eşik yok; değilse 640).
 
 Cent satırları genişliğe göre ölçeklendiği için 640 ile 1280 doğrudan karşılaştırılır; `a1 palm x / width` aynı şeyi binde olarak gösterir. `a2 hand size / width` iki çözünürlükte görüş açısının (4:3 / 16:9) aynı mı olduğunu gösterir: farklıysa kamera 720p'de görüntüyü kırpıyor ya da genişletiyordur, yaz. Bu karşılaştırmada `rule d` satırına bakma.
 

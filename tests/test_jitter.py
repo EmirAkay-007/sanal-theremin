@@ -277,10 +277,14 @@ class CompareTest(unittest.TestCase):
         r = self.rules(dict(base, aB_detection=0.95), same)
         self.assertTrue(r["rule c conditions"])
         self.assertIsNone(r["rule c (resolution)"])
-        # Conditions fail: slower by more than 5 ms.
+        # Conditions fail: slower by more than 2 ms, even with half the jitter.
         r = self.rules(base, dict(same, a1_cents=base["a1_cents"] * 0.5,
-                                  frame_to_result_p50=base["frame_to_result_p50"] + 6.0))
+                                  frame_to_result_p50=base["frame_to_result_p50"] + 2.5))
+        self.assertFalse(r["rule c conditions"])
         self.assertFalse(r["rule c (resolution)"])
+        r = self.rules(base, dict(same, a1_cents=base["a1_cents"] * 0.5,
+                                  frame_to_result_p50=base["frame_to_result_p50"] + 1.5))
+        self.assertTrue(r["rule c (resolution)"])
         free = dict(base, label="free", a1_cents=math.nan, a1_detection=math.nan, a2_detection=math.nan,
                     aB_detection=math.nan)
         text = HA.format_compare([base, free])
