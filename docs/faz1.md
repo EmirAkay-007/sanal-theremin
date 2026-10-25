@@ -455,7 +455,7 @@ python tools\render_offline.py replay data\faz1\engine_mouse_<tarih-saat>.npz --
 ### 5.9 Bulutta doğrulananlar / Windows'ta test edilecekler
 
 - **Bulutta (ses kartı ve ekran yok):** kontrol thread'i sahte saatle (100 Hz, simüle kare zamanları, UI eskimesinde tut → release zamanlaması, τ tuşlarının renderer'a ve HandGate'e ulaşması, A/B geçişlerinin birebir aynı olması, ABX programı); fare kaynağı (pencere dışı, sağ tuş, UI eskimesi, yedek olaylar); tuşlar (Caps Lock, ok tuşları, ABX kilidi, ABX'te τ'nun gizlenmesi); ekran yazılarının ASCII olup panellere sığması; sahte pencere ve sahte ses stream'iyle 2,5 s'lik oturum → kapanış özeti → kayıt → `--reanalyze` → replay (çalınan sinyalle birebir); blok kaydının ayırmasız olması (tracemalloc). Bunlar donanım ölçümü değil.
-- **Windows'ta test edilecek:** pencerenin açılıp ekrana sığması, imleç eşlemesi ve ekran ölçekleme (T1), sürüklemede davranış (T16), ses ve bütün kulak testleri, UI hızı (`timeBeginPeriod`), 10 dk ölçüm.
+- **Windows'ta test edildi (Emir, Oturum 1–3, 2026-10-20 ve 2026-10-25; [olcumler.md](olcumler.md) "Faz 1 C"):** pencerenin açılıp ekrana sığması, imleç eşlemesi ve ekran ölçekleme (T1), sürüklemede davranış (T16), ses ve bütün kulak testleri, UI hızı (`timeBeginPeriod`), 10 dk ölçüm. Faz 1-C kabul edildi ([kararlar.md](kararlar.md) "Faz 1-C kabulü").
 
 ### 5.10 Bana gönderilecekler
 

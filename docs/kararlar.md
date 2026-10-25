@@ -203,3 +203,14 @@ Kaynak: Emir'in `--reanalyze` sonuçları ve değerlendirmesi (2026-10-25, `data
 | - | LOST taban yöntemi | **Gerçek veride doğrulandı.** Olaysız 8 çalıştırmada −0,0 … +0,4 blok (eski sayım −1,7 … +0,5). H4 doğrulandı: çapa tabanının 1,4–2,5 blok (ort. ~2,1), son callback ~0,8 blok üstünde; farkları ≈ −1,3 = eski sayımın ortalama kayması. H1, H2 (`end of run` −0,05 … +0,22 blok) ve H3 (`intervals < 1 ms` payı B ve C'de aynı, %46,5–46,8) reddedildi. Not: sentetik model (`callback_model`) patlama düzenini eksik temsil ediyor (çapa modelde ~1,2, gerçekte ~2,1 blok üstünde); `--bias-check` yöntemin mekaniği için, gerçek gürültü ölçümden. |
 | - | Faz 1-B kararları | **Değişmiyor.** idle/cpu PASS; gil 5 / 1 / 0,5 ms FAIL. gil 1 ms taban yöntemiyle 7,1 blok (eski 5,7); bilinen risk olarak kabulü aynı. |
 | - | Küçük yükselme listesi (0,3–0,9 blok) | **Yalnız tanı, kararlarda kullanılmaz.** Gerekçe: gil 1 ms'de 25 yükselme, toplam 9,0 blok, ama LOST − olay toplamı yalnız 3,7 ve hiçbiri > 20 ms aralığın yanında değil; liste gürültü içeriyor. |
+
+## 2026-10-25 — Faz 1-C kabulü
+
+Kaynak: Emir'in Oturum 3 sonuçları ve değerlendirmesi (2026-10-25). Ölçümler: [olcumler.md](olcumler.md) "Faz 1-C Oturum 3".
+
+| # | Konu | Karar |
+|---|---|---|
+| - | Faz 1-C | **Kabul edildi; Faz 1 (A, B, C) tamamlandı.** 10 dk gerçek yük ölçümü (sürükleme, tarayıcı, küçültme, Task Manager): LOST −0,1, olay 0, > 20 ms aralık 0, tekleme duyulmadı. T16 sürükleme: LOST 0,0, olay 0. |
+| - | Ayrı ses süreci tetikleyicisi | **Devreye girmedi.** Tek süreç + switchinterval 1 ms kalıyor. Tetikleyici (kayıp blok > 3 ya da duyulur tekleme) Faz 3'te MediaPipe yüküyle yeniden sınanacak ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6). |
+| - | Kayıp blok eşiği | **3 blok kalıyor.** Gerekçe (Emir): taban yönteminin gürültüsü kayıpsız 10 çalıştırmada −0,1 … +0,4; 3, tek ve duyulmayan bir kesintiye pay bırakıyor. Faz 3'te gerçek yükle yeniden konuşulacak. |
+| - | Ses parametreleri, ön seçim | **Glide 15 ms, attack 10 ms, release 40 ms** (Faz 1'in sonucu; dayanak "Faz 1-C Oturum 2 kararları"). Kesin değerler Faz 4'te One Euro ile. |

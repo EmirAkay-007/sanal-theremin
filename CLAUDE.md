@@ -5,20 +5,22 @@ Guidance for Claude (and other contributors) working in this repository.
 ## Project
 
 Sanal Theremin: a local, webcam-based theremin. Right hand = continuous pitch,
-left hand = volume. Owner: Emir. Current state: **Phase 0 done** (environment
-and measurements; tools in `tools/`, results in `docs/olcumler.md`).
-**Phase 1** (audio engine played with the mouse) is split into three PRs:
+left hand = volume. Owner: Emir. Current state: **Phase 0 and Phase 1 done**.
+Phase 0: environment and measurements (tools in `tools/`, results in
+`docs/olcumler.md`). Phase 1 (audio engine played with the mouse, accepted
+2026-10-25, `docs/kararlar.md` "Faz 1-C kabulü") came in three PRs:
 A `faz1/dsp-core` (pure DSP core, mapping, camera simulation, offline
 renderer), B `faz1/audio-engine` (sounddevice stream, shared state,
 statistics, headless probe), C `faz1/mouse-ui` (`tools/mouse_theremin.py`,
-control thread, ear tests, real-load measurement). A and B are merged; C is in
-review.
+control thread, ear tests, real-load measurement). Next: Phase 2 (hand
+tracking).
 
 ## Read first
 
 - `docs/arge.md` - research, architecture, model choice, latency budget.
 - `docs/plan-faz0-faz1.md` - Phase 0 steps and Phase 1 audio engine design
-  (section 3; 3.8, 3.9, 3.10 = what PRs A, B, C implemented).
+  (section 3; 3.8, 3.9, 3.10 = what PRs A, B, C implemented; 3.11 = the
+  LOST floor method).
 - `docs/kararlar.md` - decision log. Decisions recorded there are settled;
   do not reopen them without the owner.
 - `docs/olcumler.md` - measured numbers. Never invent measurements.

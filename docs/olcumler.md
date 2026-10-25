@@ -275,7 +275,7 @@ Emir, 2026-10-19. Kararlar: [kararlar.md](kararlar.md) "2026-10-19 — Faz 0 otu
 
 ## Faz 1 — Ses motoru
 
-(Faz 1'de doldurulacak: seçilen τ ve Faz 1-C ölçümleri.)
+Faz 1 tamamlandı (Emir, 2026-10-25; [kararlar.md](kararlar.md) "Faz 1-C kabulü"). Seçilen τ: glide 15 / attack 10 / release 40 ms (ön seçim, Faz 1-C Oturum 2; kesin değer Faz 4'te). Kabul ölçümü: Faz 1-C Oturum 3.
 
 ### Faz 1 B — ses motoru, arayüzsüz (`tools/engine_probe.py`, Emir, 2026-10-19)
 
@@ -304,7 +304,7 @@ Kayıp blok aracın kendi sayımı, iki yöntemle. **Eski** (uç nokta; `--reana
 
 ### Faz 1 C — fareyle çalınan theremin (`tools/mouse_theremin.py`)
 
-Rehber: [faz1.md](faz1.md) Bölüm 5. Oturum 3 (T16 + 10 dk gerçek yük ölçümü) yapılacak. Oturum 1–2 tablolarında iki kayıp blok sütunu var: eski sayım (uç nokta) ve taban yöntemi (2026-10-25, "Taban yöntemiyle yeniden analiz"). Oturum 3'ten itibaren rapor taban yöntemiyle.
+Rehber: [faz1.md](faz1.md) Bölüm 5. Üç oturum (2026-10-20 ve 2026-10-25); Faz 1-C Oturum 3'ten sonra kabul edildi. Oturum 1–2 tablolarında iki kayıp blok sütunu var: eski sayım (uç nokta) ve taban yöntemi (2026-10-25, "Taban yöntemiyle yeniden analiz"). Oturum 3'ten itibaren rapor taban yöntemiyle.
 
 #### Faz 1-C Oturum 1 — işlevsel kontroller (T1–T8, Emir, 2026-10-20)
 
@@ -319,7 +319,8 @@ Koşullar: laptop hoparlörü, Windows ses düzeyi %30, ekran ölçekleme %125. 
 
 UI aralığı p50 ~16,6 ms (~60 fps). `stop: release reached the floor = True` dört çalıştırmada da.
 
-(*) Dosya eşlemesi çıkarım (Claude, 2026-10-25), Emir'in onayı bekleniyor. Yeniden analizde Oturum 1'in beş dosyası var (`engine_mouse_…-013644`, `014233`, `014704`, `014755`, `015925`), tabloda dört çalıştırma. Eski değerler 155,7 s, 15,3 s ve 44,8 s'yi tek anlamlı eşliyor; −1,3 iki dosyada var (014233, 015925). Dosya adı çalıştırmanın başlangıç saati (`mouse_theremin.py`); 015925 01:59:25'te başlamış, Oturum 1 sonuç mesajı da 01:59'da (TSİ) gönderilmiş, yani 227,9 s'lik çalıştırma 014233. 015925 tabloda olmayan beşinci çalıştırma: eski −1,3, taban −0,0, olay 0.
+(*) Dosya eşlemesi (Claude'un çıkarımı, Emir'in 015925 notuyla doğrulandı, 2026-10-25). Yeniden analizde Oturum 1'in beş dosyası var (`engine_mouse_…-013644`, `014233`, `014704`, `014755`, `015925`), tabloda dört çalıştırma. Eski değerler 155,7 s, 15,3 s ve 44,8 s'yi tek anlamlı eşliyor; −1,3 iki dosyada var (014233, 015925). Dosya adı çalıştırmanın başlangıç saati (`mouse_theremin.py`); 015925 01:59:25'te başlamış, Oturum 1 sonuç mesajı da 01:59'da (TSİ) gönderilmiş, yani 227,9 s'lik çalıştırma 014233. 015925 tabloda olmayan beşinci çalıştırma: eski −1,3, taban −0,0, olay 0.
+- **015925 (Emir, 2026-10-25):** 20 Ekim 01:59'da, Oturum 1 sonuçları gönderildikten sonra açılmış ek çalıştırma; ne yapıldığı hatırlanmıyor, kulak testi sonucu yok. Yalnız sayısal sonuç kayıtlı: taban LOST −0,0, olay 0.
 
 Kulak testleri (evet/hayır; sekizi de beklenen sonucu verdi):
 
@@ -402,9 +403,36 @@ Değerlendirme (Emir):
 - **Sentetik model gerçeği eksik temsil ediyor:** `callback_model`'de çapa tabanının ~1,2 blok üstündeydi ([plan-faz0-faz1.md](plan-faz0-faz1.md) 3.11), gerçek kartta ~2,1; gerçek çapa daha geç. Modelin patlama düzeni gerçeği eksik temsil ediyor; `--bias-check` yöntemin mekaniğini sınar, gerçek gürültü bu tablodan.
   - Hesap (Claude, modelden, ölçüm değil; aynı 100 tohum): modelde `intervals < 1 ms` payı %46,7, yani gerçekle aynı; çapa b 1,16 (titreme 0–0,5 ms) / 1,37 (0–3 ms), son a 0,46 / 0,64. Model art arda gelen callback payını tutturuyor, çapanın geç kalmasını tutturmuyor; eksik olan patlama payı değil, patlamaların zamanlaması (çıkarım, ölçülmedi).
 - **B kararları değişmiyor:** idle/cpu PASS; gil 5 / 1 / 0,5 ms FAIL (gil 1 ms artık 7,1 blok).
-- **Oturum 2'nin uzun çalıştırması (1494 s):** 2,7 blok, PASS ama sınıra yakın; tek olay UI donmasıyla aynı anda. Oturum 3'ün 10 dk ölçümü bunu doğrudan sınayacak.
+- **Oturum 2'nin uzun çalıştırması (1494 s):** 2,7 blok, PASS ama sınıra yakın; tek olay UI donmasıyla aynı anda. Oturum 3'ün 10 dk ölçümü bunu doğrudan sınayacak. → Oturum 3: 10 dk'da LOST −0,1, olay 0; 55 UI donması kayıp üretmedi (aşağıda).
 - **Küçük yükselme listesi (0,3–0,9 blok):** gil 1 ms'de 25 adet, toplam 9,0 blok; ama LOST − olay toplamı yalnız 3,7 ve hiçbiri > 20 ms aralığın yanında değil. Liste gürültü içeriyor; kararlarda kullanılmaz, yalnız tanı olarak kalır.
-- **Eşik:** 3 değişmedi. "Yeni yöntemin gürültüsü ölçülünce konuşulacak" denmişti ([kararlar.md](kararlar.md) "Faz 1-C Oturum 2 kararları"); gürültü artık ölçüldü, konu açık.
+- **Eşik:** 3 değişmedi. "Yeni yöntemin gürültüsü ölçülünce konuşulacak" denmişti ([kararlar.md](kararlar.md) "Faz 1-C Oturum 2 kararları"); gürültü artık ölçüldü, konu açık. → Oturum 3'ten sonra Emir: 3 kalıyor, Faz 3'te yeniden (aşağıda).
+
+#### Faz 1-C Oturum 3 — sürükleme ve 10 dk gerçek yük (T16, Emir, 2026-10-25)
+
+Koşullar: hoparlör, Windows ses düzeyi %30. Kayıp blok taban yöntemiyle.
+
+| Çalıştırma | Dosya | Süre | Kayıp blok (taban) | Olay | > 20 ms aralık | Aralık max | Süre max | UI donması (> 100 ms) | İmleç ofseti medyanı (fare olayı) | Ölçüt (≤ 3 blok) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| T16 sürükleme | `engine_mouse_20261025-171811` | 263 s | 0,0 | 0 | 0 | 17,0 ms | 2,3 ms | 21, en uzunu 30,4 s | – | PASS |
+| 10 dk gerçek yük (faz1.md 5.6 protokolü) | `engine_mouse_20261025-172839` | 600,5 s | −0,1 | 0 | 0 | 16,0 ms | 2,1 ms | 34, en uzunu 9,4 s | +0,0, +0,0 px (9095) | PASS |
+
+Kulak testleri ve protokol (evet/hayır, Emir'in sözleriyle):
+
+| Test | Soru | Cevap |
+|---|---|---|
+| T16 | Otomatik çalmada sürüklerken tekleme? | hayır |
+| T16 | Fareyle çalarken sürüklemede ses söndü mü? | evet (süreyi kulakla kestiremedim) |
+| 10 dk | Tekleme duydun mu? | hayır |
+| 10 dk | Dört gündelik iş yapıldı mı (sürükleme, tarayıcı, küçültme, Task Manager)? | evet |
+
+- **UI donmaları sesi etkilemedi:** T16'da 21 (en uzunu 30,4 s), 10 dk'da 34 (en uzunu 9,4 s); ikisinde de kayıp yok.
+- **Küçültme programı kapatmadı:** [faz1.md](faz1.md) 5.6'daki `WND_PROP_VISIBLE` riski gerçekleşmedi.
+- **İşaretler (10 dk):** 95,3 / 126,7 / 237,2 / 281,6 / 328,2 / 349,0 / 542,3 s; planlanan 60 / 180 / 240 / 300 / 360 / 420 / 540 s ile örtüşmüyor. Kayıp olmadığı için olay–işaret eşlemesi gerekmedi.
+
+Değerlendirme (Emir):
+- **Faz 1-C ölçütü geçti;** ayrı ses süreci tetikleyicisi devreye girmedi. Tek süreç + switchinterval 1 ms kalıyor; tetikleyici Faz 3'te (MediaPipe yükü) yeniden sınanacak.
+- **Oturum 2'deki tek kayıp (1312,8 s, 2,2 blok)** bir UI donmasıyla aynı andaydı; ama Oturum 3'te 55 donma (biri 30 s) hiç kayıp üretmedi. Donma tek başına neden değil; o anki başka etken bilinmiyor (açık not, [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6).
+- **Eşik 3 blok kalıyor (Emir'in kararı):** taban yönteminin gürültüsü kayıpsız 10 çalıştırmada −0,1 … +0,4; 3, tek ve duyulmayan bir kesintiye pay bırakıyor. Faz 3'te gerçek yükle yeniden konuşulacak ([kararlar.md](kararlar.md) "Faz 1-C kabulü").
 
 ## Faz 2 — El takibi
 
