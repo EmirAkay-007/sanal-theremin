@@ -5,8 +5,11 @@ Run once after the setup script, with the venv active:
 
 The file is not in git (.gitignore: models/*.task). URL, expected hash and
 size are in src/theremin/model.py; the download goes to a temporary file
-that is renamed only when the hash matches. An existing file with the right
-hash is not downloaded again. Exit code 0 on success, 1 otherwise.
+(.part) that is renamed only when the size and the hash match. A broken
+connection is retried (4 attempts, resuming with an HTTP Range request); an
+incomplete download keeps its .part, and running the script again resumes
+it. An existing file with the right hash is not downloaded again. Exit code
+0 on success, 1 otherwise.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Model: {model.MODEL_URL}")
     print(f"Target: {args.path}")
     try:
-        status, _ = model.fetch(args.path)
+        status, _ = model.fetch(args.path, log=print)
     except (OSError, model.ModelError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
