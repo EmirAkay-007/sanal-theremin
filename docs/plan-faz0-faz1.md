@@ -380,6 +380,89 @@ istatistik thread'i ◀──── CallbackRing ──────────�
 - **2026-10-19, Emir:** beş çalıştırma × 10 dk yapıldı ([olcumler.md](olcumler.md) "Faz 1 B"). Underflow bayrağı hiç kalkmadı ama GIL yükünde (5 ms) bloklar kayboldu; ölçüt kayıp bloğa çevrildi, switch interval 1 ms oldu. `--reanalyze` sonucu olcumler.md'de; idle ve cpu geçti, gil 1 ms (5,7 blok) bilinen risk olarak kabul edildi.
 - **Faz 1-C ve Faz 3 için:** uygulama kapanışta kayıp blok ve olay özetini yazar (`summarize()` aynı hesabı veriyor).
 
+### 3.10 Faz 1 C uygulaması (`faz1/mouse-ui`, 2026-10-19)
+
+Kararlar [kararlar.md](kararlar.md) "Faz 1-C planı kararları"nda. Çalıştırma rehberi ve kulak testleri: [faz1.md](faz1.md) Bölüm 5. Aşağıdakiler uygulama ayrıntıları; karar değil, PR incelemesinde değiştirilebilir.
+
+**Modüller.**
+
+| Dosya | Görev |
+|---|---|
+| `tools/mouse_theremin.py` | OpenCV penceresi, çizim, tuşlar, ABX, canlı sayaçlar, kapanış özeti ve kayıt |
+| `src/theremin/control.py` | `ControlLoop` thread'i (el kaynağı → CameraSim → HandGate → `engine.set_params`), `MouseSource`, otomatik çalma programları, `AbxRun` |
+| `src/theremin/desktop.py` | İşletim sistemine özel tek yer: `GetCursorPos`, sağ tuş (`GetAsyncKeyState`), çalışma alanı (`SPI_GETWORKAREA`), `timeBeginPeriod(1)`; Windows dışında `None` / no-op |
+| `src/theremin/notes.py` | ASCII nota adları, en yakın nota + cent, yarım ton çizgileri |
+| `src/theremin/audio/report.py` | `engine_probe.py`'den taşınan rapor/kayıt fonksiyonları + küçük yükselmeler (Bölüm 6) + olay bağlamı (işaret, UI donması) |
+| `src/theremin/sim.py` (ek) | `tau_probe_scenario()` (7 s), `segment_at()` |
+
+Var olan kodda yalnızca iki küçük ek: `HandGate.state` (ekranda el durumu) ve `StatsCollector.origin` (ilk callback'in `perf_counter` zamanı; işaretleri aynı zaman eksenine koymak için). DSP'ye dokunulmadı.
+
+**Thread'ler ve veri akışı.**
+
+```
+UI thread (ana, ~60 Hz)                  kontrol thread'i                         ses thread'i (B, değişmedi)
+ imshow + waitKeyEx, tuşlar, çizim        her tikte:                               callback: params'ı bir kez oku
+ yayınlar (tek atama):                    el = fare ya da otomatik program        → render (+ blok kaydı) → halka
+   UiState(t_tik, görüntü dikdörtgeni,    [sim] CameraSim kare zamanlarında
+           yedek fare olayı)  ─────────▶  HandGate.update → engine.params ────▶   istatistik thread'i (B)
+   Settings (tuşlar)          ─────────▶  τ → Renderer.set_taus + gate.release_tau_s
+ okur: Status, renderer.log2f/amp,  ◀───  Status (el durumu, geçiş, segment)
+   collector (canlı LOST, 1 s'de bir)     kayıt: (t, Params), (t, τ'lar), notlar,
+                                          blok kaydını boşaltır  ◀──────────────  RecordingRenderer
+```
+
+- **Hızlar:** simülasyon kapalıyken kontrol 100 Hz (`--control-hz`); açıkken CameraSim'in kare zamanlarında uyanır (Faz 0 DSHOW aralık modeli, ~30 Hz), yani hedefler tam simüle karenin geldiği anda değişir. UI ~60 Hz (`waitKeyEx` + `timeBeginPeriod(1)`). Kontrol thread'i `time.sleep` ile bekler (Python 3.11+ Windows'ta yüksek çözünürlüklü zamanlayıcı).
+- **GIL:** OpenCV'nin Python bağlamaları her çağrıda GIL'i bırakıyor; UI karesinin Python kısmı küçük (bulutta `info_lines` ~0,04 ms, çizim ~0,4 ms, çoğu OpenCV/NumPy içinde; donanım ölçümü değil). Statik arka plan (nota ve dB çizgileri, tuş listesi) bir kez çizilip her karede `np.copyto` ile kopyalanır.
+
+**Pencere dışı = el kaybı.** OpenCV fare olaylarını yalnız pencere içindeyken veriyor, "çıktı" olayı yok. Kontrol thread'i imleci `GetCursorPos` ile okur ve UI'ın her karede `cv2.getWindowImageRect()` ile yayınladığı görüntü dikdörtgeniyle karşılaştırır: içindeyse `u_p = (x − x0 + 0,5)/w`, `u_v = 1 − (y − y0 + 0,5)/h`; dışındaysa el yok. Sağ tuş basılıysa (`GetAsyncKeyState`, pencere dışında bırakılsa da kaçmaz) el yok.
+- **Ekran ölçekleme:** süreç DPI-aware yapılmıyor; Windows bu durumda `GetCursorPos`'a, çalışma alanına ve pencere dikdörtgenine aynı ölçekli (mantıksal) koordinatları verir. Doğrulama sayısal: her OpenCV fare olayında olayın konumu ile `GetCursorPos`'tan hesaplanan konum karşılaştırılır; son 50 olayın medyan farkı ekranda ("pointer offset"), tümünün medyanı kapanış özetinde. ~0 px = eşleme doğru (kulak testi T1).
+- **Windows dışı yedek:** `GetCursorPos` yoksa OpenCV olay konumu; pencere kenarındaki 8 px'lik bant "dışarı" sayılır. En iyi çaba; hızlı çıkışta bant atlanabilir (Faz 3'te fare aracı gerekmiyor).
+
+**UI eskimesi = el kaybı.** Son UI tikinden 100 ms (`STALE_S`) geçtiyse fare "el yok" sayılır → HandGate 100 ms tutar, sonra release (40 ms). Sürüklemede ses yaklaşık 200–210 ms sonra söner; UI dönünce el geri gelir (snap kuralı A'daki gibi). Otomatik çalma yalnız zamana bağlı, sürüklemede çalmaya devam eder. UI döngüsünün 100 ms'den uzun boşlukları "UI stall" olarak (başlangıç, süre) kaydedilir.
+
+**Otomatik çalma.** Programlar senaryo geçişlerinden oluşur; her geçiş kendi CameraSim'ini geçiş başından aynı tohumla başlatır, yani kare zamanları ve gürültü her geçişte birebir aynı (test: A ve B geçişlerinin yayınlanan Params dizileri τ dışında aynı). Geçişler arasında 0,5 s el yok (`GAP_S`); A/B ve ABX'te glide τ bu sessiz boşlukta değişir.
+- `full`: A'nın `default_scenario()` (16 s), döngüde. Vibrato ve gürültü ayarlardan; değişiklikler bir sonraki geçişte uygulanır (senaryonun release'e göre zamanlanmış dönüşleri kare zamanlarına bağlı).
+- `ab`: `tau_probe_scenario()` (7 s: 0,5 s sessizlik, 2 s sabit nota + 6 Hz ±30 cent vibrato, 2 s bir oktav glissando, 1 s ~7 yarım ton sıçramalar, 0,5 s el kaybı, 1 s başka yerde dönüş) A, B, A, B … Vibrato bu senaryoda el yolunun parçası (CameraSim'in vibratosu mutlak zamanı kullanıyor, geçişler arasında faz değişirdi).
+- `abx`: deneme başına A, B, X (X rastgele A ya da B), sonra sessizlik ve cevap. 10 deneme; X dizisi ve cevaplar kayda girer; sonuç `p = P(≥ k doğru | tahmin)` (binom, p = 1/2). ABX sırasında ekranda τ yazmaz, tuşlar kilitli.
+
+**Kayıt ve kapanış.** Çıkışta (`q`, `Esc`, pencere kapatma, `--duration` dolması, konsolda Ctrl+C) kontrol thread'i durur, `engine.stop()` release yapar, release blokları da blok kaydından alınır. Özet `engine_probe` ile aynı rapor bloğu + küçük yükselmeler (yalnız |LOST − olay toplamı| > 2 blokken) + her olay için en yakın işaret ve UI donması + UI döngüsü istatistiği + işaret zamanları + imleç kontrolü + ABX sonuçları + "Phase 1 C criterion" satırı. Dosyalar `data/faz1/engine_mouse_<tarih-saat>.npz/.json`: B'nin üç dizisi aynı adlarla (`--reanalyze` okur), ek olarak `ui_t_s`, `ui_stalls`, `marker_t_s`, `control_t_s/log2f/amp/snap_id` ve `taus_t_s/taus_s` (kontrol tarafının zaman çizelgesi: ne yayınlandı, ne zaman), `block_t_s/log2f/amp/snap_id/taus_s` (blok kaydı: her blok neyle render edildi); `.json`'da `mouse` altında notlar, işaretler, UI donmaları, ABX, son ayarlar, kaydedilen ve kaybolan blok sayısı. Zamanlar ilk callback'e göre (s).
+
+**Blok kaydı ve replay** (`render_offline.py replay`, commit sırasında en son). İlk sürüm replay'i kontrol kaydının zaman damgalarından kuruyordu: her callback zamanında o ana kadar yayınlanmış son Params. Bu yarışa açık: kontrol thread'i zaman damgası ile atama arasında GIL beklerken (ör. `GetCursorPos` gibi bir ctypes çağrısından sonra) başlayan callback eski hedefi çalar, replay yenisini. Fark tek blok ve duyulmaz, ama replay o andan sonra farklı fazla sürer. Bulut testinde GIL yükü altında 10 oturumun 6'sında böyle oldu (önce yük yokken nadiren). Çözüm: `theremin.audio.record.RecordingRenderer`, `Renderer`'ın alt sınıfı; `render()` içinde her bloğun aldığı Params'ı ve kullandığı τ'ları önceden ayrılmış bir halkaya yazar (callback kuralları: kilit ve ayırma yok, tracemalloc testi). Kontrol thread'i halkayı her tikte boşaltır (2^15 blok = 175 s pay). τ değişikliği de kesinleşti: `Renderer.set_taus` üç tabloyu sırayla değiştirir, aynı anda çalışan bir callback eski ve yeni tabloları karışık kullanabilirdi; `RecordingRenderer.set_taus` üçünü tek demet olarak verir, `render()` yeni demete blok başında geçer. B'nin `AudioEngine`'i ve A'nın `Renderer`'ı değişmedi; yalnız fare aracı bu alt sınıfı kullanır. Replay blok kaydını sırayla aynı başlangıç durumundaki `Renderer`'dan geçirir; sonuç callback'lerin render ettiği sinyal, kaybolan bloklar hariç. Sahte stream testinde çıktı birebir aynı (float32 çıkışa karşı fark < 1e-6); GIL yükü altında 40 oturumun hepsinde aynı.
+
+**Bulutta doğrulananlar (ses kartı ve ekran yok; `tests/test_control.py`, `test_mouse_theremin.py`, `test_report.py`, `test_record.py`):** dikdörtgen → (u_p, u_v) eşlemesi ve kenarlar; fare kaynağının nedenleri (pencere dışı, sağ tuş, UI eskimesi, yedek olaylar); 100 Hz ve simüle kare zamanlarında güncelleme; UI eskimesinde tut → release zamanlaması; τ tuşlarının renderer'a ve HandGate'e ulaşması; A/B geçişlerinin birebir aynı olması; ABX programının üç geçişten sonra durması ve yeni denemede baştan başlaması; ABX puanı ve p (9/10 → 11/1024); tuş kodları (Caps Lock, Windows ve GTK ok tuşları), ABX kilidi ve τ'nun ABX'te gizlenmesi; ekran yazılarının ASCII olması ve panellere sığması; sahte pencere ve sahte stream ile 2,5 s'lik oturum → kapanış özeti → kayıt → `--reanalyze` → replay (çalınan sinyalle birebir); blok kaydının ayırmasız olması ve τ'ların blok başında geçmesi; küçük yükselmelerin listelenmesi ve > 20 ms aralıkla eşleşmesi; tau probe senaryosunun limiter'sız ve süreksizliksiz render edilmesi.
+
+**Windows'ta test edilecek:** pencerenin açılması ve çalışma alanına sığması, `getWindowImageRect`'in ekran koordinatı vermesi ve imleç ofseti (T1), sürüklemede davranış, gerçek ses ve kulak testleri, `timeBeginPeriod` ile UI hızı, 10 dk ölçüm.
+
+### 3.11 LOST taban yöntemi (2026-10-25, yalnız analiz)
+
+**Neden (Emir, Faz 1-C Oturum 1–2):** eski sayım (beklenen − gerçekleşen, iki uçtaki tek callback'ten) kayıpsız Oturum 1'de dört çalıştırmada da negatif çıktı (ort. −1,25). Oturum 2'de kayıp olayları toplamı 2,2 blokken LOST 0,9 oldu (−1,3). Yani sayım gerçek kayıpları ~1,3 blok eksik gösteriyor: eşik 3 fiilen ~4,3. Emir'in hipotezi H4: çapa ("1 s'den sonraki ilk callback") rastgele bir anın ardından gelen ilk callback olduğu için çoğunlukla bir patlamanın ilki, yani kendi yerine göre geç. Son callback ise bir patlamanın sonuncusu, yani erken. Geç başlangıç ve erken bitiş beklenen blok sayısını azaltır, LOST negatife kayar.
+
+**Yöntem (`stats.count_blocks`):** açık a[k] = (t[k] − t_çapa)/T − (k − çapa), T = 5,333 ms. Taban = 1 s'lik penceredeki (187 callback) en küçük açık; kayıp olaylarındaki taban tanımıyla aynı. **LOST = taban(son 1 s) − taban(çapadan sonraki 1 s)** − kaydı kaybolan callback sayısı. Tabanı veren callback her iki uçta da patlama düzeninin aynı yerinde, en erken gelen callback'tir; uçların patlamadaki yeri sayımdan düşer. Gecikip telafi edilen callback'ler tabanı değiştirmez; kayıp tabanı kalıcı olarak yükseltir; saat farkı her iki yöntemde aynı (ppm × blok).
+- **Eski sayımla ilişki:** eski = LOST + (son callback − son pencerenin tabanı) − (çapa − ilk pencerenin tabanı). Rapor üçünü de yazar; çapanın tabanın üstünde olması H4'ün doğrudan ölçüsü.
+- **Bilinen sınır:** son 1 s içindeki bir kayıp sayılmaz: o pencerenin tabanı kayıptan önceki callback'lerden gelir. Olaylarda da son 1 s aranmıyor. İki araçta da son 1 s durdurmayı (release + `stream.stop()`) içerir: H1 doğruysa (durdurmada erken gelen callback'ler) son pencerenin tabanı aşağı iner ve taban yöntemi de negatife kayar; `end of run` satırı bunu gösterir. Gerçek veride H1 reddedildi (2026-10-25: −0,05 … +0,22 blok).
+- **Kısa çalıştırma:** çapadan sonra iki pencere (2 s) yoksa, yani çalıştırma 3 s'den kısaysa eski sayım kullanılır ve raporda öyle yazar.
+- **Hesap maliyeti:** yalnız iki uçtaki pencereler hesaplanır (fare aracının saniyede bir güncellenen canlı LOST sayacı için de ucuz).
+
+**Tanı satırı (`end of run`, H1–H4 için):** son 1 s'nin tabanı bir önceki 1 s'ninkinden ne kadar aşağıda ve o en erken callback son callback'ten kaç ms önce. Kayıp tabanı yalnız yükseltebilir; aşağı inmesi erken gelen callback demek: durdurmada art arda istenen bloklar (H1) ya da yükü kalkmış release (H2). Ayrıca `intervals < 1 ms` = art arda gelen callback'lerin payı, B ile C'nin patlama düzenini karşılaştırmak için (H3, `timeBeginPeriod(1)`).
+
+**Sentetik yanlılık testi (`tools/engine_probe.py --bias-check`, ölçüm değil):** `theremin.audio.callback_model` WASAPI shared + PortAudio'yu modelliyor: her 10 ms'lik cihaz periyodunda (0–0,5 ms ya da 0–3 ms uyanma titremesi) callback 480 kare tamponlanana kadar art arda çağrılıyor (periyot başına 1 ya da 2 callback); takılmada (GIL) tampon boşalırsa eksik kareler kaybolur ve model kaç kare kaybolduğunu bilir. Durum başına 100 tohum, çalıştırma 15–240 s; hata = LOST − gerçek kayıp (blok):
+
+| Durum | Yöntem | Ortalama | sd | min | max |
+|---|---|---|---|---|---|
+| kayıpsız, titreme 0–0,5 ms | taban | +0,000 | 0,009 | −0,031 | +0,036 |
+| | eski (uç nokta) | −0,706 | 0,282 | −1,191 | −0,198 |
+| kayıpsız, titreme 0–3 ms | taban | −0,005 | 0,048 | −0,142 | +0,119 |
+| | eski (uç nokta) | −0,610 | 0,335 | −1,403 | +0,159 |
+| 1–3 kayıp (12–80 ms takılma, 0–31 blok), 0–0,5 ms | taban | −0,001 | 0,010 | −0,027 | +0,033 |
+| | eski (uç nokta) | −0,691 | 0,267 | −1,164 | −0,202 |
+| 1–3 kayıp, 0–3 ms, saat +20 ppm | taban | +0,000 | 0,054 | −0,161 | +0,150 |
+| | eski (uç nokta) | −0,635 | 0,328 | −1,555 | +0,112 |
+
+- Modelde H4'ün mekanizması var: çapa tabanının ortalama 1,16 blok üstünde (patlamanın ilki), eski sayım ortalama −0,6…−0,7. Gerçek veride −1,25 ölçüldü; modelin patlama düzeni gerçek kartınkinin aynısı değil (varsayım). Gerçek düzen yeni `intervals < 1 ms` satırında görülecek.
+- **Gerçek veride (Emir, 2026-10-25; [olcumler.md](olcumler.md) "Taban yöntemiyle yeniden analiz"):** çapa tabanının ~2,1 blok üstünde (modelde 1,16), son callback ~0,8 (modelde 0,46); model patlama düzenini eksik temsil ediyor. `intervals < 1 ms` payı gerçekte %46,5–46,8, modelde %46,7 (hesap): pay tutuyor, çapanın geç kalması tutmuyor. Model yöntemin mekaniğini sınar; yukarıdaki yanlılık sayıları gerçek kaymanın büyüklüğünü vermez.
+- Testler (`tests/test_engine.py`): kayıpsız 100 tohumda taban yönteminin ortalaması |·| < 0,02 ve en büyük hatası < 0,05 (0,5 ms) / < 0,2 (3 ms); kayıplı 100 tohumda (0 ve +20 ppm) hata < 0,1 blok; eski sayımın ortalaması < −0,3 (modelde yanlılığın varlığı).
+- **Gerçek gürültü (Emir, 2026-10-25, 12 dosya):** olaysız 8 çalıştırmada −0,0 … +0,4 blok (eski sayım −1,7 … +0,5); taban yöntemi gerçek veride doğrulandı ([kararlar.md](kararlar.md) "Taban yöntemiyle yeniden analiz"). Eşik 3 değişmedi (Emir); gürültü ölçüldüğü için konuşulacak.
+
 ---
 
 ## 4. Kararlar (Faz 0 + Faz 1)
@@ -446,7 +529,10 @@ Avuç merkezi gibi n noktanın ortalamasının gürültüyü ~√n azaltacağı 
   - Eksisi: görüntü koyu ve gürültülü olur.
   - MediaPipe'ın koyu ve gürültülü görüntüye dayanıklılığı Faz 2'de ölçülecek; karar o rakamla.
   - İlişkili: yukarıdaki Faz 3 fps uyarısı, telafi kapalıyken koyu sahnede de tetiklenir (19,96 fps < 25, p50 48 ms > 40). Uyarı metninin yalnız telafiyi mi, sahne parlaklığını da mı söyleyeceği o zaman belirlenir.
-- **Faz 1/4, glide τ ve One Euro parametreleri (Emir, 2026-10-19; karar değil).** Gecikme bütçesiyle birlikte seçilecek ([olcumler.md](olcumler.md) "Faz 0 özeti": toplam ~110 ms, en büyük kalem kamera).
+- **Faz 1/4, glide τ ve One Euro parametreleri (Emir, 2026-10-19; karar değil).** Gecikme bütçesiyle birlikte seçilecek ([olcumler.md](olcumler.md) "Faz 0 özeti": toplam ~110 ms, en büyük kalem kamera). Faz 1-C'de kulak testleriyle (A/B + ABX) seçilen glide τ yalnızca **ön seçim**; kesin değer Faz 4'te One Euro ile birlikte ([kararlar.md](kararlar.md) "Faz 1-C planı kararları").
 - **Faz 4, kontrol sinyalinde kısa vadeli öngörü (Emir, 2026-10-19; karar değil).** El hızından ~20–30 ms ileri tahmin; deney. Hedefi aşma riski ölçülecek.
-- **Faz 1-C, olay toplamı LOST'tan saparsa küçük yükselmeler (Emir, 2026-10-19; karar değil).** Faz 1-C ölçümünde olay toplamı LOST'tan belirgin saparsa açığın tabanındaki 0,3–0,9 blok arası yükselmeler ayrıca listelensin ve > 20 ms aralıklarla eşleşip eşleşmediğine bakılsın. Arka plan: Windows yeniden analizinde olay toplamı LOST'tan az çıktı (5 ms'de %1, 1 ms'de −2,3 blok, 0,5 ms'de −21,5 blok = %19). Hipotez: 0,9 bloğun altında küçük kayıplar var; 0,5 ms'de 67 uzun aralığın 34'ü olay oldu, kalan 33 aralığa 21,5 blok (aralık başına ~0,65) düşüyor. 1 ms'deki fark uç nokta gürültüsüyle (±1–2 blok) de açıklanabilir ([olcumler.md](olcumler.md) "Faz 1 B").
-- **Faz 1-C / Faz 3, ses motorunu ayrı bir sürece taşımak (Emir, 2026-10-19; karar değil, tetikleyicisi belli).** Faz 1-C ya da Faz 3 ölçümünde **kayıp blok > 3** ya da duyulur tekleme olursa ses motoru ayrı bir sürece taşınacak (tetikleyici 2026-10-19 yeniden analizden sonra güncellendi; ilk yazımda "> 0"): parametreler paylaşımlı bellekle aktarılır, `AudioEngine` arayüzü (`start`, `stop`, `set_params`, `counters`) değişmez.
+- **Faz 1-C, LOST uçlarının patlama düzeni (H1–H4, 2026-10-20/25) — kapandı.** Eski sayım tek yönlü negatifti; taban yöntemine geçildi (3.11). Sonuç (Emir, 2026-10-25, `--reanalyze`): H4 doğrulandı (çapa tabanın ~2,1 blok, son callback ~0,8 blok üstünde; fark ≈ −1,3 = eski kayma); H1 ve H2 (`end of run` −0,05 … +0,22 blok) ve H3 (`intervals < 1 ms` payı B ve C'de aynı, %46,5–46,8) reddedildi ([olcumler.md](olcumler.md) "Taban yöntemiyle yeniden analiz").
+- **Faz 1-C, olay toplamı LOST'tan saparsa küçük yükselmeler (Emir, 2026-10-19; karar değil).** Faz 1-C ölçümünde olay toplamı LOST'tan belirgin saparsa açığın tabanındaki 0,3–0,9 blok arası yükselmeler ayrıca listelensin ve > 20 ms aralıklarla eşleşip eşleşmediğine bakılsın. Arka plan: Windows yeniden analizinde olay toplamı LOST'tan az çıktı (5 ms'de %1, 1 ms'de −2,3 blok, 0,5 ms'de −21,5 blok = %19). Hipotez: 0,9 bloğun altında küçük kayıplar var; 0,5 ms'de 67 uzun aralığın 34'ü olay oldu, kalan 33 aralığa 21,5 blok (aralık başına ~0,65) düşüyor. 1 ms'deki fark uç nokta gürültüsüyle (±1–2 blok) de açıklanabilir ([olcumler.md](olcumler.md) "Faz 1 B"). **Sonuç (Emir, 2026-10-25):** liste raporda var (|LOST − olay toplamı| > 2 iken); gil 1 ms'de 25 yükselme, toplam 9,0 blok, ama LOST − olay toplamı yalnız 3,7 ve hiçbiri > 20 ms aralığın yanında değil. Liste gürültü içeriyor: **yalnız tanı, kararlarda kullanılmaz** ([kararlar.md](kararlar.md)). gil 1 ms'deki 3,7 blokluk farkın kaynağı açık.
+- **Faz 3, ses motorunu ayrı bir sürece taşımak (Emir, 2026-10-19; karar değil, tetikleyicisi belli; 2026-10-25'te Faz 3'e taşındı).** Faz 3 ölçümünde **kayıp blok > 3** ya da duyulur tekleme olursa ses motoru ayrı bir sürece taşınacak (tetikleyici 2026-10-19 yeniden analizden sonra güncellendi; ilk yazımda "> 0"): parametreler paylaşımlı bellekle aktarılır, `AudioEngine` arayüzü (`start`, `stop`, `set_params`, `counters`) değişmez.
+  - Faz 1-C'de devreye girmedi (Oturum 3: 10 dk gerçek yükte LOST −0,1, olay 0, tekleme yok; [kararlar.md](kararlar.md) "Faz 1-C kabulü"). Tek süreç + switchinterval 1 ms kalıyor; Faz 3'te MediaPipe yüküyle yeniden sınanacak.
+- **Faz 1-C Oturum 2'deki kaybın nedeni (Emir, 2026-10-25; açık not).** Tek kayıp t = 1312,83 s'de 2,2 blok, bir UI donmasıyla (764 ms) aynı anda. Oturum 3'te 55 donma (biri 30,4 s) hiç kayıp üretmedi: donma tek başına neden değil; o anki başka etken bilinmiyor ([olcumler.md](olcumler.md) "Faz 1-C Oturum 2", "Faz 1-C Oturum 3").

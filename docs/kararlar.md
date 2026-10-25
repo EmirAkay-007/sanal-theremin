@@ -160,3 +160,57 @@ Kaynak: Emir'in PR #4 Windows sonuçları (`data\faz1\engine.txt`, beş çalış
 | - | B'nin kabulü | **idle ve cpu zorunlu ölçütü geçti; gil 1 ms bilinen risk olarak kabul edildi** (5,7 blok > 3, FAIL; kulakla duyulmadı). Gerekçe: gil senaryosu hiç beklemeyen saf Python döngüsü; büyük ihtimalle gerçek uygulamadan ağır bir üst sınır (varsayım, ölçülecek). |
 | - | Faz 1-C ve Faz 3 kapanış özeti | Faz 1-C uygulaması (`tools/mouse_theremin.py`) kapanışta kayıp blok ve olay özetini yazar; Faz 3 uygulaması da aynısını. |
 | - | Ayrı ses süreci (açık konu) | [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6'ya yazıldı: Faz 1-C ya da Faz 3 ölçümünde **kayıp blok > 3** ya da duyulur tekleme olursa ses motoru ayrı bir sürece taşınır. |
+
+---
+
+## 2026-10-19 — Faz 1-C (fareyle çalınan theremin) planı kararları
+
+Kaynak: Emir'in Faz 1-C plan onayı ve düzeltmeleri (2026-10-19). Uygulama: [plan-faz0-faz1.md](plan-faz0-faz1.md) 3.10; çalıştırma rehberi ve kulak testleri: [faz1.md](faz1.md) Bölüm 5.
+
+| # | Konu | Karar |
+|---|---|---|
+| - | Sürükleme / boyutlandırmada ses | **UI eskimesi = el kaybı.** UI döngüsü 100 ms tik atmazsa (Windows pencere sürüklerken modal döngüye girer) fare "el yok" sayılır: HandGate 100 ms tutar, sonra release. Otomatik çalma UI'ya bağlı değil, sürer. Gerekçe: Faz 2'de kamera dururken istenen davranış da bu (takılı kalan nota yok). |
+| - | Kontrol hızı | Simülasyon kapalıyken **100 Hz**; açıkken simüle kamera kare zamanlarında (~30 Hz). |
+| - | τ karşılaştırma yöntemi | Basit A/B ("fark duydun mu?") **ve** kör ABX. **ABX yalnız son karar çifti için** (ör. seçilen τ ile bir alttaki), her çift için değil. Ölçüt: 10 denemede **≥ 9 doğru** = ayırt ediliyor (şansla olasılığı 11/1024 ≈ %1,1). |
+| - | Replay | Oturumun blok kaydından çevrimdışı WAV (`render_offline.py replay`); commit sırasının en sonunda. Blok kaydı: ses tarafı her bloğun hedefini ve τ'larını yazar (plan 3.10; zaman damgasıyla eşleme yarışa açıktı). |
+| - | Rapor kodu | `engine_probe.py`'nin rapor/kayıt fonksiyonları `src/theremin/audio/report.py`'ye taşındı; iki araç aynı özeti ve aynı `.npz/.json` biçimini yazar. |
+| - | Olay toplamı sapması eşiği (plan Bölüm 6) | \|LOST − olay toplamı\| **> 2 blok** ise 0,3–0,9 blok arası yükselmeler ayrıca listelenir (uç nokta gürültüsü ±2). |
+| - | Pencere boyutu | Sabit boyut (yeniden boyutlandırma yok); varsayılan **ekranın çalışma alanına (work area) sığacak şekilde**, en fazla 1280×640; `--width/--height` kalır. Gerekçe: ekran ölçekleme %150'de mantıksal ekran 1280×720; 1280×640 + başlık çubuğu + görev çubuğu sığmayabilir. |
+| 11 | Glide τ listesi | Glide 5/10/15/20/30/50, attack 5/10/20, release 20/40/80 ms. **Faz 1-C'de seçilen glide τ bir ön seçimdir; kesin değer Faz 4'te One Euro filtresiyle birlikte seçilir** ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6). |
+| - | Tuşlar | Yalnız harf, rakam ve ok tuşları (Türkçe Q klavyede AltGr gerektiren `[` `]` yok; `ı/i` karışmasın diye `i` yok). Ok tuşları `cv2.waitKeyEx` ile. |
+| - | ABX sırasında tuşlar | ABX sırasında yalnız `1` (X = A), `2` (X = B), `t` (denemeyi tekrar çal), `x` (iptal), `q`/`Esc` çalışır; diğerleri kilitli, ekranda büyük "ABX" yazar. Yanlışlıkla τ değişmez. Ayrıca ABX sırasında τ değerleri ekranda gizlenir (kör test). |
+| - | Ekran yazıları | İngilizce ve yalnız ASCII (`cv2.putText` Türkçe karakter basamıyor). |
+| - | Kulak testleri | Üç oturum: 1) işlevsel kontroller (T1–T8), 2) τ seçimi (T9–T15), 3) sürükleme + 10 dk ölçüm (T16). faz1.md'de oturum başına tahmini süre ve kopyalanıp doldurulacak cevap şablonu; ilk açılıştan önce "Windows ses düzeyini ~%30'a al" uyarısı. |
+| - | 10 dk ölçüm protokolü | Gündelik işler arasında "tarayıcı" (belirli bir tarayıcı değil). Ölçüt: kayıp blok ≤ 3; aşılırsa ya da tekleme duyulursa plan Bölüm 6'daki ayrı ses süreci tetikleyicisi. |
+
+## 2026-10-25 — Faz 1-C Oturum 2 kararları
+
+Kaynak: Emir'in Oturum 2 sonuçları ve istekleri (2026-10-25). Ölçümler: [olcumler.md](olcumler.md) "Faz 1-C Oturum 2"; yöntem: [plan-faz0-faz1.md](plan-faz0-faz1.md) 3.11.
+
+| # | Konu | Karar |
+|---|---|---|
+| - | Ses parametreleri, ön seçim | **Glide 15 ms, attack 10 ms, release 40 ms** (aracın varsayılanları). Dayanak: τ karşılaştırması (5 ms'de fark belirgin, 10'da çok az, 15'te yok, üstünde fark yok) ve kör ABX glide 15 vs 10 ms: 9/10, p = 0,0107 → ayırt ediliyor. Basit A/B (15/10) "çok az fark, 2. çalan (B = 10) daha pürüzsüz gibi" sonucu da kayıtta; ön seçim karşılaştırmaya ve ABX'e dayanıyor. Attack 5/10/20'de tık yok, release 20'de tık yok, 80'de kuyruk fazla değil. **Kesin değerler Faz 4'te One Euro ile** (karar 11). |
+| - | LOST taban yöntemi | **LOST = (son 1 s penceresinin tabanı) − (çapadan sonraki 1 s penceresinin tabanı)**, taban = penceredeki en küçük açık (kayıp olaylarıyla aynı tanım). Gerekçe (Emir): uç nokta sayımı kayıpsız Oturum 1'de hep negatifti (ort. −1,25), Oturum 2'de olay toplamından 1,3 blok azdı; gerçek kayıpları gizliyor. Eski sayım raporda yanında yazılır (`end-point count`). Bilinen sınır: son 1 s içindeki kayıp sayılmaz (olaylarda da aranmıyor). Sentetik modelde (ölçüm değil) yeni yöntemin yanlılığı ~0, eskisinin −0,6…−0,7 blok (plan 3.11). |
+| - | Kayıp blok eşiği | **3 değişmiyor**; taban yönteminin gerçek verideki gürültüsü ölçülünce konuşulacak. |
+| - | Değişikliğin kapsamı | **Yalnız analiz** (`stats.count_blocks`, rapor). Ses motoru ve kayıt biçimi aynı; kayıtlı `.npz`'ler `--reanalyze` ile yeniden hesaplanır (B'nin 5, C'nin tüm dosyaları). B'nin sonuçları değişirse [olcumler.md](olcumler.md)'de eski değerler silinmez, yenisi yanına yazılır. |
+
+## 2026-10-25 — Taban yöntemiyle yeniden analiz
+
+Kaynak: Emir'in `--reanalyze` sonuçları ve değerlendirmesi (2026-10-25, `data\faz1\reanalyze2.txt`; B'nin 5, C'nin 7 dosyası). Ölçümler: [olcumler.md](olcumler.md) "Taban yöntemiyle yeniden analiz".
+
+| # | Konu | Karar |
+|---|---|---|
+| - | LOST taban yöntemi | **Gerçek veride doğrulandı.** Olaysız 8 çalıştırmada −0,0 … +0,4 blok (eski sayım −1,7 … +0,5). H4 doğrulandı: çapa tabanının 1,4–2,5 blok (ort. ~2,1), son callback ~0,8 blok üstünde; farkları ≈ −1,3 = eski sayımın ortalama kayması. H1, H2 (`end of run` −0,05 … +0,22 blok) ve H3 (`intervals < 1 ms` payı B ve C'de aynı, %46,5–46,8) reddedildi. Not: sentetik model (`callback_model`) patlama düzenini eksik temsil ediyor (çapa modelde ~1,2, gerçekte ~2,1 blok üstünde); `--bias-check` yöntemin mekaniği için, gerçek gürültü ölçümden. |
+| - | Faz 1-B kararları | **Değişmiyor.** idle/cpu PASS; gil 5 / 1 / 0,5 ms FAIL. gil 1 ms taban yöntemiyle 7,1 blok (eski 5,7); bilinen risk olarak kabulü aynı. |
+| - | Küçük yükselme listesi (0,3–0,9 blok) | **Yalnız tanı, kararlarda kullanılmaz.** Gerekçe: gil 1 ms'de 25 yükselme, toplam 9,0 blok, ama LOST − olay toplamı yalnız 3,7 ve hiçbiri > 20 ms aralığın yanında değil; liste gürültü içeriyor. |
+
+## 2026-10-25 — Faz 1-C kabulü
+
+Kaynak: Emir'in Oturum 3 sonuçları ve değerlendirmesi (2026-10-25). Ölçümler: [olcumler.md](olcumler.md) "Faz 1-C Oturum 3".
+
+| # | Konu | Karar |
+|---|---|---|
+| - | Faz 1-C | **Kabul edildi; Faz 1 (A, B, C) tamamlandı.** 10 dk gerçek yük ölçümü (sürükleme, tarayıcı, küçültme, Task Manager): LOST −0,1, olay 0, > 20 ms aralık 0, tekleme duyulmadı. T16 sürükleme: LOST 0,0, olay 0. |
+| - | Ayrı ses süreci tetikleyicisi | **Devreye girmedi.** Tek süreç + switchinterval 1 ms kalıyor. Tetikleyici (kayıp blok > 3 ya da duyulur tekleme) Faz 3'te MediaPipe yüküyle yeniden sınanacak ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6). |
+| - | Kayıp blok eşiği | **3 blok kalıyor.** Gerekçe (Emir): taban yönteminin gürültüsü kayıpsız 10 çalıştırmada −0,1 … +0,4; 3, tek ve duyulmayan bir kesintiye pay bırakıyor. Faz 3'te gerçek yükle yeniden konuşulacak. |
+| - | Ses parametreleri, ön seçim | **Glide 15 ms, attack 10 ms, release 40 ms** (Faz 1'in sonucu; dayanak "Faz 1-C Oturum 2 kararları"). Kesin değerler Faz 4'te One Euro ile. |

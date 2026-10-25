@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from theremin.audio.callback_model import bias_runs, wasapi_schedule
 from theremin.audio.dsp import BLOCK_SIZE, SAMPLE_RATE, Renderer
 from theremin.audio.engine import AudioEngine, release_time_s
 from theremin.audio.stats import CallbackRing, Percentiles, StatsCollector, count_blocks, loss_events
@@ -51,48 +52,6 @@ def schedule(duration_s: float, skip: list[tuple[int, int]] = (), seed: int = 3)
     t = t[keep]
     burst = np.array([0.0, 0.0001, 0.0002, 0.0003])
     return np.sort(np.concatenate([burst, t + 0.001]))
-
-
-def wasapi_schedule(duration_s: float, stalls: dict[int, float] | None = None, ppm: float = 0.0,
-                    seed: int = 5, target: int = 960) -> tuple[np.ndarray, int]:
-    """Callback entry times as WASAPI shared + PortAudio produce them.
-
-    The audio engine takes 480 frames every 10 ms (device period, 0-0.5 ms
-    wake-up jitter); at each period PortAudio calls the callback back to back
-    (30 us apart) until `target` frames are buffered. stalls = {period index:
-    seconds the callback thread is blocked} (GIL wait): periods during the
-    stall still consume, and if the buffer runs dry the engine plays silence
-    for the missing frames (they are lost). ppm: the sound card clock against
-    perf_counter. Returns (times, lost frames).
-    """
-    stalls = stalls or {}
-    rng = np.random.default_rng(seed)
-    tick = 0.010 * (1.0 + ppm * 1e-6)
-    times: list[float] = []
-    state = {"buffered": 0, "lost": 0}
-
-    def refill(at: float) -> None:
-        while state["buffered"] < target:
-            times.append(at)
-            at += 30e-6
-            state["buffered"] += 256
-
-    refill(0.0)
-    free_at, pending = 0.0, False
-    for i in range(1, int(duration_s / 0.010)):
-        t = i * tick + rng.uniform(0.0, 0.0005)
-        if pending and free_at <= t:
-            refill(free_at)
-            pending = False
-        state["buffered"] -= 480
-        if state["buffered"] < 0:
-            state["lost"] += -state["buffered"]
-            state["buffered"] = 0
-        if i in stalls:
-            free_at, pending = t + stalls[i], True
-        elif not pending:
-            refill(t)
-    return np.array(times), state["lost"]
 
 
 class FakeStream:
@@ -424,8 +383,10 @@ class StatsTest(unittest.TestCase):
         self.assertLess(abs(b.lost), 1.0)
         self.assertAlmostEqual(b.anchor_s, 1.0, delta=0.01)
         # Counting from the very first callback, the start-up burst shows up
-        # as callbacks the elapsed time does not explain.
-        self.assertLess(count_blocks(t, PERIOD, skip_start_s=0.0).lost, -3.0)
+        # in the end-point count as callbacks the elapsed time does not
+        # explain; the floor of the first window lies after the burst.
+        self.assertLess(count_blocks(t, PERIOD, skip_start_s=0.0).lost_endpoint, -3.0)
+        self.assertEqual(b.method, "floor")
 
     def test_block_count_finds_skipped_blocks(self):
         t = schedule(600.0, skip=[(30_000, 3), (60_000, 50), (90_000, 1)])
@@ -445,6 +406,37 @@ class StatsTest(unittest.TestCase):
         self.assertEqual((b.anchor_s, b.delivered), (0.0, 10))
         self.assertAlmostEqual(b.lost, 0.0, places=9)
         self.assertEqual(count_blocks(np.empty(0), PERIOD).lost, 0.0)
+
+    def test_block_count_floor_method_parts(self):
+        t, _ = wasapi_schedule(60.0, seed=1)
+        b = count_blocks(t, PERIOD)
+        self.assertAlmostEqual(b.lost_endpoint, b.lost + b.last_above_floor - b.anchor_above_floor, places=9)
+        # The anchor (first callback after 1 s) is the first of a burst: late.
+        self.assertGreater(b.anchor_above_floor, 0.9)
+        self.assertGreaterEqual(b.last_above_floor, 0.0)
+        self.assertLess(abs(b.end_floor_drop), 0.1)
+        short = count_blocks(t[t < 2.5], PERIOD)                 # < 1 s skip + 2 windows
+        self.assertEqual(short.method, "endpoint")
+        self.assertEqual(short.lost, short.lost_endpoint)
+
+    def test_block_count_floor_method_is_unbiased_without_losses(self):
+        """Emir, 2026-10-25: 100 seeds without losses, mean ~ 0; the end-point count side by side."""
+        for jitter, worst in ((0.0005, 0.05), (0.003, 0.2)):
+            rows = bias_runs(100, wake_jitter_s=jitter)
+            floor = np.array([r.floor for r in rows])
+            endpoint = np.array([r.endpoint for r in rows])
+            self.assertTrue(all(r.truth == 0 for r in rows))
+            self.assertLess(abs(floor.mean()), 0.02, jitter)
+            self.assertLess(np.abs(floor).max(), worst, jitter)
+            # The bias the floor method removes (H4 in the model): negative on average.
+            self.assertLess(endpoint.mean(), -0.3, jitter)
+
+    def test_block_count_floor_method_finds_injected_losses(self):
+        for ppm in (0.0, 20.0):
+            rows = bias_runs(100, losses=True, first_seed=100, ppm=ppm)
+            err = np.array([r.floor - r.truth for r in rows])
+            self.assertGreater(max(r.truth for r in rows), 5.0)
+            self.assertLess(np.abs(err).max(), 0.1, ppm)
 
     def test_loss_events_two_losses_one_recovered_delay_and_drift(self):
         """Emir's case: 2 losses + 1 late callback made up for + 20 ppm -> 2 events."""
@@ -491,6 +483,12 @@ class ProbeToolTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.probe = load_probe()
+
+    def test_bias_check_lists_both_methods(self):
+        text = self.probe.bias_check(3)
+        self.assertIn("synthetic, not a measurement", text)
+        self.assertEqual(text.count("floor "), len(self.probe.BIAS_CASES))
+        self.assertEqual(text.count("end-point"), len(self.probe.BIAS_CASES))
 
     def test_defaults(self):
         a = self.probe.parse_args(["--output-device", "15"])
@@ -590,7 +588,9 @@ class ProbeToolTest(unittest.TestCase):
             self.assertIn("[gil] gil; switchinterval 5.0 ms", text)
             self.assertIn("loss events 2: t = ", text)
             self.assertRegex(text, r"gil +5 +\d+ +6[4-6]\.\d +2 ")    # events column
-            self.assertRegex(text, r"LOST 6[4-6]\.\d")
+            self.assertRegex(text, r"LOST 6[4-6]\.\d \(floor method")
+            self.assertIn("end-point count (before 2026-10-25): expected", text)
+            self.assertIn("end of run: floor of the last 1 s", text)
             self.assertRegex(text, r"idle .* PASS")
             self.assertRegex(text, r"gil .* FAIL")
             _, _, _, s = self.probe.analyze_file(Path(d) / "engine_idle_20261019-200000.npz")

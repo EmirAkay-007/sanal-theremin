@@ -172,6 +172,15 @@ class HandGate:
     def params(self) -> Params:
         return self._last
 
+    @property
+    def state(self) -> str:
+        """'none' (never seen), 'present', 'hold' (lost, targets held) or 'release'."""
+        if self._first:
+            return "none"
+        if self._lost_since is None:
+            return "present"
+        return "hold" if self._release_t is None else "release"
+
     def release_ratio(self, t: float) -> float | None:
         """Estimated gain at t relative to the level released from; None if not releasing."""
         if self._release_t is None:

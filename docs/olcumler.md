@@ -275,30 +275,164 @@ Emir, 2026-10-19. Kararlar: [kararlar.md](kararlar.md) "2026-10-19 — Faz 0 otu
 
 ## Faz 1 — Ses motoru
 
-(Faz 1'de doldurulacak: seçilen τ ve Faz 1-C ölçümleri.)
+Faz 1 tamamlandı (Emir, 2026-10-25; [kararlar.md](kararlar.md) "Faz 1-C kabulü"). Seçilen τ: glide 15 / attack 10 / release 40 ms (ön seçim, Faz 1-C Oturum 2; kesin değer Faz 4'te). Kabul ölçümü: Faz 1-C Oturum 3.
 
 ### Faz 1 B — ses motoru, arayüzsüz (`tools/engine_probe.py`, Emir, 2026-10-19)
 
 Koşullar: aracın ayarları (WASAPI shared, 48000 Hz, blok 256, `latency='low'`); cihaz, seviye ve yük ayrıntısı `engine.txt`'de. Her çalıştırma 10 dk; nominal callback sayısı 600 s × 187,5 = 112 500. Kayıt: `data\faz1\engine.txt`, `reanalyze.txt` ve `engine_*.npz/.json`. Rehber: [faz1.md](faz1.md).
 
-Kayıp blok aracın kendi sayımı (`--reanalyze`, `data\faz1\reanalyze.txt`): ilk callback'ten 1 s sonrasından son callback'e geçen süreye göre beklenen − gerçekleşen callback. Ölçüt: kayıp blok ≤ 3 ([kararlar.md](kararlar.md) "PR #4 incelemesi"). Olay: açığın kalıcı olarak ≥ 0,9 blok arttığı an (tanı; "ne zaman" sorusu için). "Ne kadar" için kayıp blok esas.
+Kayıp blok aracın kendi sayımı, iki yöntemle. **Eski** (uç nokta; `--reanalyze`, `data\faz1\reanalyze.txt`, 2026-10-19): ilk callback'ten 1 s sonrasından son callback'e geçen süreye göre beklenen − gerçekleşen callback. **Taban** (2026-10-25'ten beri esas; `data\faz1\reanalyze2.txt`): son 1 s'nin tabanı − çapadan sonraki 1 s'nin tabanı ([plan-faz0-faz1.md](plan-faz0-faz1.md) 3.11). Ölçüt: kayıp blok ≤ 3 ([kararlar.md](kararlar.md) "PR #4 incelemesi"). Olay: açığın kalıcı olarak ≥ 0,9 blok arttığı an (tanı; "ne zaman" sorusu için). "Ne kadar" için kayıp blok esas.
 
-| Senaryo | switchinterval | Callback (nominal 112 500) | Kayıp blok | Olay | Olay toplamı (blok) | > 20 ms aralık | Aralık max | Süre max | Underflow bayrağı | Kulak | Ölçüt (≤ 3 blok) |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| idle | 5 ms | 112 563 | 0,5 | 0 | 0 | 0 | 17,8 ms | 1,2 ms | 0 | temiz | PASS |
-| cpu | 5 ms | 112 564 | −0,9 | 0 | 0 | 0 | 18,5 ms | 1,4 ms | 0 | temiz | PASS |
-| gil | 5 ms | 108 622 | 3946,6 (~21 s ses) | 440 | 3906,0 | 437 | 42,6 ms | 21,5 ms | 0 | belirgin tekleme | **FAIL** |
-| gil | 1 ms | 112 559 | 5,7 (~31 ms ses) | 2 | 3,4 | 2 | 27,7 ms | 5,3 ms | 0 | tekleme yok | **FAIL** (bilinen risk olarak kabul) |
-| gil | 0,5 ms | 112 451 | 113,3 | 34 | 91,8 | 67 | 50,9 ms | 42,8 ms | 0 | hafif tekleme | **FAIL** |
+| Senaryo | switchinterval | Callback (nominal 112 500) | Kayıp blok (eski) | Kayıp blok (taban) | Olay | Olay toplamı (blok) | > 20 ms aralık | Aralık max | Süre max | Underflow bayrağı | Kulak | Ölçüt (≤ 3 blok) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| idle | 5 ms | 112 563 | 0,5 | 0,4 | 0 | 0 | 0 | 17,8 ms | 1,2 ms | 0 | temiz | PASS |
+| cpu | 5 ms | 112 564 | −0,9 | −0,0 | 0 | 0 | 0 | 18,5 ms | 1,4 ms | 0 | temiz | PASS |
+| gil | 5 ms | 108 622 | 3946,6 (~21 s ses) | 3933,3 (~21 s ses) | 440 | 3906,0 | 437 | 42,6 ms | 21,5 ms | 0 | belirgin tekleme | **FAIL** |
+| gil | 1 ms | 112 559 | 5,7 (~31 ms ses) | 7,1 (~38 ms ses) | 2 | 3,4 | 2 | 27,7 ms | 5,3 ms | 0 | tekleme yok | **FAIL** (bilinen risk olarak kabul) |
+| gil | 0,5 ms | 112 451 | 113,3 | 115,0 | 34 | 91,8 | 67 | 50,9 ms | 42,8 ms | 0 | hafif tekleme | **FAIL** |
 
-- **Saat farkı ihmal edilebilir:** idle 5 ppm, cpu −8 ppm (10 dk'da 1 bloktan az). ±1 blok ölçüm gürültüsü: callback'ler patlamalar halinde geldiği için uç noktaların zamanı oynuyor (Emir).
-- **gil 1 ms:** 5,7 blok gürültünün üstünde, yani gerçek kayıp. İki olay: t = 8,02 s'de 1,9 blok, t = 68,50 s'de 1,5 blok; 2 olay = 2 adet > 20 ms aralık. Kulakla fark edilmedi.
+- **İki sütun:** eski sayım (uç nokta, 2026-10-19) ve taban yöntemi (Emir'in 2026-10-25 `--reanalyze`'ı). Eski değerler silinmedi. Ölçüt sonuçları ve B'nin kabulü değişmedi (Emir, 2026-10-25). Yeniden analizin tamamı ve H1–H4 sonucu: Faz 1 C altında "Taban yöntemiyle yeniden analiz".
+- **Saat farkı ihmal edilebilir:** idle 5 ppm, cpu −8 ppm (10 dk'da 1 bloktan az). ±1 blok ölçüm gürültüsü: callback'ler patlamalar halinde geldiği için uç noktaların zamanı oynuyor (Emir; eski sayım için. Taban yöntemiyle olaysız çalıştırmalar −0,0 … +0,4).
+- **gil 1 ms:** 5,7 blok (taban yöntemiyle 7,1) gürültünün üstünde, yani gerçek kayıp. İki olay: t = 8,02 s'de 1,9 blok, t = 68,50 s'de 1,5 blok; 2 olay = 2 adet > 20 ms aralık. Kulakla fark edilmedi.
 - **Olaylar:** idle/cpu'da yanlış alarm yok; olay eşiği 0,9 blok onaylandı (Emir).
 - **Olay toplamı kayıp bloktan az:** 5 ms'de %1 (−40,6 blok), 1 ms'de −2,3 blok, 0,5 ms'de −21,5 blok (%19). Hipotez (Emir): 0,9 bloğun altında küçük kayıplar var. 0,5 ms'de 67 uzun aralığın 34'ü olay oldu; kalan 33 aralığa 21,5 blok düşüyor, aralık başına ~0,65 blok. 1 ms'deki fark uç nokta gürültüsüyle (±1–2 blok) de açıklanabilir.
+  - Taban yöntemiyle farklar (hesap): 5 ms'de −27,3 blok (%0,7), 1 ms'de −3,7, 0,5 ms'de −23,2 (%20). Kayıpsız çalıştırmalarda taban yöntemi −0,0 … +0,4 verdiği için 1 ms'deki 3,7 blokluk fark gürültüyle açıklanmıyor; kaynağı açık. Küçük yükselme listesi de açıklamadı (yeniden analiz bölümü).
 - **10 ms periyot hipotezi desteklenmedi.** Hipotez: kayıplar WASAPI'nin 480 örneklik (10 ms = 1,875 blok) periyotlarıyla gelir. Olay boyutları (1,0 / 1,3 / 1,5 / 1,7 / 2,5 …) 1,875'in katlarına oturmuyor.
 - **Underflow bayrağı** beş çalıştırmada da 0 ve araç ilk sürümde beşine de "PASS" dedi. PortAudio'nun WASAPI sürücüsü bu kayıplarda `output_underflow` bayrağını kaldırmıyor: WASAPI'de güvenilmez. Kayıp blok sayısı kulakla birebir uyuştu.
 - **switchinterval:** 0,5 ms, 1 ms'den kötü; GIL çok sık el değiştiriyor ve callback'in kendisi de bölünüyor (süre max 42,8 ms).
 - **Sonuç (B'nin kabulü):** idle ve cpu zorunlu ölçütü geçti; gil 1 ms bilinen risk olarak kabul edildi (gil hiç beklemeyen saf Python döngüsü, büyük ihtimalle gerçek uygulamadan ağır bir üst sınır; varsayım, ölçülecek). `AudioEngine.start()` switchinterval'i 1 ms yapıyor. Faz 1-C / Faz 3'te kayıp blok > 3 ya da duyulur tekleme olursa ses motoru ayrı sürece taşınacak ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6).
+
+### Faz 1 C — fareyle çalınan theremin (`tools/mouse_theremin.py`)
+
+Rehber: [faz1.md](faz1.md) Bölüm 5. Üç oturum (2026-10-20 ve 2026-10-25); Faz 1-C Oturum 3'ten sonra kabul edildi. Oturum 1–2 tablolarında iki kayıp blok sütunu var: eski sayım (uç nokta) ve taban yöntemi (2026-10-25, "Taban yöntemiyle yeniden analiz"). Oturum 3'ten itibaren rapor taban yöntemiyle.
+
+#### Faz 1-C Oturum 1 — işlevsel kontroller (T1–T8, Emir, 2026-10-20)
+
+Koşullar: laptop hoparlörü, Windows ses düzeyi %30, ekran ölçekleme %125. Çalışma alanı 1536×864 → pencere 1280×640 otomatik seçildi, ekrana sığdı. Aracın varsayılanları: simülasyon kapalı, glide 15, attack 10, release 40 ms. Dört çalıştırma, toplam ~7,4 dk.
+
+| Süre | Dosya | Kayıp blok (eski) | Kayıp blok (taban) | Olay | > 20 ms aralık | Aralık max | Süre max | UI aralık max | UI donması (> 100 ms) | İmleç ofseti medyanı (fare olayı) | Ölçüt (≤ 3 blok) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 155,7 s | 013644 | −1,6 | 0,1 | 0 | 0 | 16,7 ms | 2,2 ms | 28 ms | 0 | +0,0, +0,0 px (7256) | PASS |
+| 227,9 s | 014233 (*) | −1,3 | 0,1 | 0 | 0 | 17,0 ms | 1,7 ms | 33 ms | 0 | +0,0, +0,0 px (4910) | PASS |
+| 15,3 s | 014704 | −1,7 | 0,1 | 0 | 0 | 15,4 ms | 0,3 ms | 25 ms | 0 | +0,0, +0,0 px (318) | PASS |
+| 44,8 s | 014755 | −0,4 | −0,0 | 0 | 0 | 15,8 ms | 2,4 ms | 27 ms | 0 | +0,0, +0,0 px (1007) | PASS |
+
+UI aralığı p50 ~16,6 ms (~60 fps). `stop: release reached the floor = True` dört çalıştırmada da.
+
+(*) Dosya eşlemesi (Claude'un çıkarımı, Emir'in 015925 notuyla doğrulandı, 2026-10-25). Yeniden analizde Oturum 1'in beş dosyası var (`engine_mouse_…-013644`, `014233`, `014704`, `014755`, `015925`), tabloda dört çalıştırma. Eski değerler 155,7 s, 15,3 s ve 44,8 s'yi tek anlamlı eşliyor; −1,3 iki dosyada var (014233, 015925). Dosya adı çalıştırmanın başlangıç saati (`mouse_theremin.py`); 015925 01:59:25'te başlamış, Oturum 1 sonuç mesajı da 01:59'da (TSİ) gönderilmiş, yani 227,9 s'lik çalıştırma 014233. 015925 tabloda olmayan beşinci çalıştırma: eski −1,3, taban −0,0, olay 0.
+- **015925 (Emir, 2026-10-25):** 20 Ekim 01:59'da, Oturum 1 sonuçları gönderildikten sonra açılmış ek çalıştırma; ne yapıldığı hatırlanmıyor, kulak testi sonucu yok. Yalnız sayısal sonuç kayıtlı: taban LOST −0,0, olay 0.
+
+Kulak testleri (evet/hayır; sekizi de beklenen sonucu verdi):
+
+| Test | Soru | Cevap |
+|---|---|---|
+| T1 | Pencere ekrana sığıyor mu? Artı ve daire imlecin ucunda mı? | evet; evet. İmleç ofseti medyanı ölçütü (≤ 2 px) 13 491 fare olayında 0,0 px ile doğrulandı. |
+| T2 | Girişte tık? `q` ile çıkışta tık? | hayır; hayır |
+| T3 | Ölü bölgede tam sessizlik? | evet |
+| T4 | Glissandoda (simülasyon kapalı) basamak ya da pürüz? | hayır |
+| T5 | Pencereden çıkışta yumuşak sönme? Tık? | evet; hayır |
+| T6 | Kısa kayıpta (sağ tuş < 0,1 s) ses kesildi mi? | hayır |
+| T7 | Başka yerde dönüşte kayan perde? | hayır (sağ tuş); hayır (pencere dışı) |
+| T8 | Hızlı aç/kapada tık? | hayır |
+
+- **Gözlem (Emir): kayıp blok dört çalıştırmada da negatif** (−0,4 … −1,7; ort. −1,25). B'de idle +0,5, cpu −0,9 idi. ±2'lik gürültü bandının içinde ama tek yönlü; gerçek bir kaymaysa ≤ 3 eşiğini fiilen ~4'e çıkarır. Oturum 3'ün 10 dk ölçümünde olay sütunuyla birlikte değerlendirilecek. Karar yok. → Sonuç (2026-10-25): kayma uç noktalardan geliyordu (H4, Oturum 2); taban yöntemiyle 0,1 / 0,1 / 0,1 / −0,0 ("Taban yöntemiyle yeniden analiz").
+- **Hesap (ölçüm değil):** simetrik bir gürültüde dördünün de negatif çıkma olasılığı 1/16. Saat farkı açıklaması bu sayılarla uyuşmuyor: kayıp blok süreyle ölçeklenmiyor (15,3 s'de −1,7, 227,9 s'de −1,3); 15,3 s'de −1,7 blok ~600 ppm demek, B'de ölçülen saat farkı 5 ve −8 ppm. Kayma varsa uç noktalardan geliyor: kayıp blok = son callback'in nominal ızgaraya göre gecikmesi − çapa callback'inin (ilk callback + 1 s) gecikmesi + gerçek kayıp, blok cinsinden.
+- **Hipotezler (Claude; 2026-10-25'te üçü de reddedildi, Emir):**
+  - *H1, durdurmada kalan bloklar art arda (reddedildi):* `engine.stop()` release'ten sonra `stream.stop()` çağırıyor; PortAudio durdururken kalan tamponu birkaç callback'le hızla doldurursa son callback'ler erken gelir ve sayım negatife kayar. Büyüklük (1–2 blok) buna uyar. B de aynı yolla duruyor; idle +0,5 bununla çelişiyor ama tek örnek.
+  - *H2, uçlarda farklı yük (reddedildi):* çapa callback'i UI ve kontrol thread'leri çalışırken gelir, son callback'ler ise onlar durduktan sonra (release sırasında GIL'i isteyen başka thread yok). B'de yük (cpu) durdurmadan sonra kalkıyor, yani B'de bu asimetri yok. Zayıf yanı büyüklük: switchinterval 1 ms iken GIL beklemesinin ortalama ~6,7 ms (1,25 blok) olması beklenmez.
+  - *H3, `timeBeginPeriod(1)` (reddedildi):* yalnız fare aracı sistem zamanlayıcısını 1 ms'ye alıyor, `engine_probe` almıyor. PortAudio'nun WASAPI thread'inin uyanma düzenini, yani callback'lerin patlama düzenini değiştirebilir.
+  - *Ayırt etme, kayıtlı `.npz` ile (yeni ölçüm gerekmez):* `t_enter_s`'ten açık dizisi a[k] = (t[k] − t[çapa])/5,333 ms − (k − çapa). a'nın 0'dan kayıp blok değerine nerede indiğine bakılır. Çapadan hemen sonra inip sabit kalıyorsa çapa geç gelmiş (başlangıç etkisi). Son UI tikinde (`ui_t_s`'nin sonu, release başlangıcı) iniyorsa H2. Yalnız son birkaç callback'te, release bittikten sonra iniyorsa H1. Doğrusal eğimse saat farkı. H3 için C ve B idle `.npz`'lerinde aralık dağılımı karşılaştırılır.
+
+#### Faz 1-C Oturum 2 — τ seçimi (T9–T15, Emir, 2026-10-20)
+
+Koşullar: hoparlör, Windows ses düzeyi %20. Ana çalıştırma `engine_mouse_20261020-151228` (1494 s); kısa ön çalıştırma `engine_mouse_20261020-150622`: olay 0, kayıp blok eski −1,6, taban −0,0 ("Taban yöntemiyle yeniden analiz").
+
+Kulak testleri (evet/hayır, Emir'in sözleriyle):
+
+| Test | Soru | Cevap |
+|---|---|---|
+| T9 | Sabit notada titreme? Glissandoda basamak? | evet (biraz); hayır |
+| T10 | 5 ms'de pürüz/vızıltı? 15 ms'de? | evet (çok az); hayır (neredeyse yok). 15 ile 50 arasında anlaşılmayacak kadar az fark. |
+| T11 | Vibrato derinliği 10 ile 30'da farklı mı? | evet (çok az); algı: dalgalanma sayısı farklı gibi (8'e 10) |
+| T12 | Tam senaryoda tık, kesilme, kayma? | hayır (5 tur) |
+| T13 | A/B glide 15 / 10 ms: fark? | evet (çok az): "2. çalan (B = 10) daha pürüzsüz gibi". τ karşılaştırmasında: 5'te belirgin, 10'da çok az, 15'te yok, üstünde fark yok. |
+| T13 | Kör ABX glide 15 vs 10 ms | **9/10, p = 0,0107 → ayırt ediliyor** (ölçüt ≥ 9/10) |
+| T14 | Attack 5 / 10 / 20 ms'de tık? | hayır / hayır / hayır |
+| T15 | Release 20'de tık? 80'de kuyruk fazla? | hayır; hayır ("hepsi tam dozunda") |
+
+- **Ön seçim:** glide 15, attack 10, release 40 ms (varsayılanlar); karşılaştırmaya ve ABX'e dayanıyor, A/B cevabı da kayıtta ([kararlar.md](kararlar.md) "Faz 1-C Oturum 2 kararları"). Kesin değer Faz 4'te One Euro ile.
+
+Kapanış özeti (`engine_mouse_20261020-151228`; taban sütunu 2026-10-25 yeniden analizinden):
+
+| Süre | Kayıp blok (eski) | Kayıp blok (taban) | Olay | > 20 ms aralık | Aralık max | Süre max | UI donması (> 100 ms) | Ölçüt (≤ 3 blok) |
+|---|---|---|---|---|---|---|---|---|
+| 1494 s | 0,9 | 2,7 | 1: t = 1312,83 s, 2,2 blok (UI 764 ms donmuş) | 2 | 37,6 ms | 3,1 ms | 33, en uzunu 18,4 s | PASS (taban 2,7: sınıra yakın) |
+
+- **UI donmaları:** 33 (Oturum 1'de 0). Muhtemel neden (Emir): odak için başlık çubuğuna tıklama ve pencereler arası geçiş. Başlık çubuğuna basılıyken Windows pencere döngüsünü durdurur, araç bunu "UI donması = el kaybı" sayar; [faz1.md](faz1.md) 5.2'ye "odak için pencerenin içine sol tıkla" notu eklendi.
+- **Bulgu (Emir): eski LOST gerçek kaybı ~1,3 blok eksik sayıyor.** Olay toplamı 2,2 blok, LOST 0,9: fark −1,3. Oturum 1'deki kayıpsız ortalama −1,25'ti. Kayma gerçek görünüyor ve kayıpları gizliyor (eşik 3 fiilen ~4,3).
+- **Hipotez H4 (Emir; 2026-10-25'te doğrulandı, aşağıda):** çapa "1 s'den sonraki ilk callback"; rastgele bir an çoğunlukla patlamalar arasındaki boşluğa düşer, sonraki ilk callback patlamanın ilki, yani kendi yerine göre geç. Son callback patlamanın sonuncusu, yani erken. Geç başlangıç + erken bitiş → beklenen blok az → LOST negatif; her uçta en fazla ~1 blok. (H1–H3: Oturum 1.)
+- **Analiz değişikliği (2026-10-25):** LOST taban yöntemine geçti: son 1 s'nin tabanı − çapadan sonraki 1 s'nin tabanı ([kararlar.md](kararlar.md) "LOST taban yöntemi", [plan-faz0-faz1.md](plan-faz0-faz1.md) 3.11). Sentetik WASAPI modelinde (ölçüm değil, `engine_probe.py --bias-check`) kayıpsız 100 tohumda yeni yöntemin ortalaması +0,000 (sd 0,009), eskisinin −0,706 (sd 0,282). Rapor eski sayımı ve parçalarını (çapanın ve son callback'in tabandan yüksekliği) yanında yazar; `end of run` satırı H1–H4'ü ayırmak için. Eşik 3 değişmedi.
+- **Yeni sayılar:** taban sütununda; bütün dosyalar aşağıda.
+
+#### Taban yöntemiyle yeniden analiz (B + C, Emir, 2026-10-25)
+
+Kaynak: `data\faz1\reanalyze2.txt` (`tools\engine_probe.py --reanalyze`, taban yöntemi; testler Windows'ta OK). B'nin 5 dosyası, Oturum 1'in 5 ve Oturum 2'nin 2 dosyası. Çapa b = çapa callback'inin ilk 1 s penceresinin tabanından yüksekliği, son a = son callback'in son 1 s penceresinin tabanından yüksekliği (blok); eski = taban + a − b.
+
+| Çalıştırma | Kayıp blok (taban) | Kayıp blok (eski) | Çapa b | Son a | Olay (toplam, blok) |
+|---|---|---|---|---|---|
+| idle (B) | 0,4 | 0,5 | 1,70 | 1,84 | 0 |
+| cpu (B) | −0,0 | −0,9 | 1,87 | 0,94 | 0 |
+| gil 5 ms (B) | 3933,3 | 3946,6 | 1,99 | 15,20 | 440 (3906,0) |
+| gil 1 ms (B) | 7,1 | 5,7 | 1,43 | 0,06 | 2 (3,4) |
+| gil 0,5 ms (B) | 115,0 | 113,3 | 2,39 | 0,70 | 34 (91,8) |
+| fare 013644 (O1, 155,7 s) | 0,1 | −1,6 | 2,36 | 0,62 | 0 |
+| fare 014233 (O1, 227,9 s, *) | 0,1 | −1,3 | 2,37 | 1,05 | 0 |
+| fare 014704 (O1, 15,3 s) | 0,1 | −1,7 | 2,26 | 0,49 | 0 |
+| fare 014755 (O1, 44,8 s) | −0,0 | −0,4 | 1,62 | 1,24 | 0 |
+| fare 015925 (O1, tabloda yok, *) | −0,0 | −1,3 | 1,86 | 0,52 | 0 |
+| fare 150622 (O2, ön çalıştırma) | −0,0 | −1,6 | 2,45 | 0,87 | 0 |
+| fare 151228 (O2, 1494 s) | 2,7 | 0,9 | 2,42 | 0,61 | 1 (2,2; UI 764 ms donmuş) |
+
+(*) Oturum 1 tablosunun altındaki eşleme notu.
+
+Değerlendirme (Emir):
+- **Kayma giderildi:** olaysız 8 çalıştırmada taban yöntemiyle −0,0 … +0,4 blok (eski −1,7 … +0,5). **Taban yöntemi gerçek veride doğrulandı** ([kararlar.md](kararlar.md)).
+- **H4 doğrulandı:** çapa her çalıştırmada tabanının 1,4–2,5 blok üstünde (ort. ~2,1); son callback 0,06–1,84 (ort. ~0,8; gil 5 ms'nin 15,20'si bu aralığın dışında). a − b ≈ −1,3 = eski sayımın ortalama kayması.
+- **H1 ve H2 reddedildi:** `end of run` satırında kayıpsız çalıştırmalarda son 1 s'nin tabanı bir öncekinden −0,05 … +0,22 blok aşağıda; durdurmada erken callback yok.
+- **H3 reddedildi:** `intervals < 1 ms` payı B idle/cpu'da ve fare aracında aynı (%46,5–46,8); `timeBeginPeriod(1)` patlama düzenini değiştirmiyor.
+- **Sentetik model gerçeği eksik temsil ediyor:** `callback_model`'de çapa tabanının ~1,2 blok üstündeydi ([plan-faz0-faz1.md](plan-faz0-faz1.md) 3.11), gerçek kartta ~2,1; gerçek çapa daha geç. Modelin patlama düzeni gerçeği eksik temsil ediyor; `--bias-check` yöntemin mekaniğini sınar, gerçek gürültü bu tablodan.
+  - Hesap (Claude, modelden, ölçüm değil; aynı 100 tohum): modelde `intervals < 1 ms` payı %46,7, yani gerçekle aynı; çapa b 1,16 (titreme 0–0,5 ms) / 1,37 (0–3 ms), son a 0,46 / 0,64. Model art arda gelen callback payını tutturuyor, çapanın geç kalmasını tutturmuyor; eksik olan patlama payı değil, patlamaların zamanlaması (çıkarım, ölçülmedi).
+- **B kararları değişmiyor:** idle/cpu PASS; gil 5 / 1 / 0,5 ms FAIL (gil 1 ms artık 7,1 blok).
+- **Oturum 2'nin uzun çalıştırması (1494 s):** 2,7 blok, PASS ama sınıra yakın; tek olay UI donmasıyla aynı anda. Oturum 3'ün 10 dk ölçümü bunu doğrudan sınayacak. → Oturum 3: 10 dk'da LOST −0,1, olay 0; 55 UI donması kayıp üretmedi (aşağıda).
+- **Küçük yükselme listesi (0,3–0,9 blok):** gil 1 ms'de 25 adet, toplam 9,0 blok; ama LOST − olay toplamı yalnız 3,7 ve hiçbiri > 20 ms aralığın yanında değil. Liste gürültü içeriyor; kararlarda kullanılmaz, yalnız tanı olarak kalır.
+- **Eşik:** 3 değişmedi. "Yeni yöntemin gürültüsü ölçülünce konuşulacak" denmişti ([kararlar.md](kararlar.md) "Faz 1-C Oturum 2 kararları"); gürültü artık ölçüldü, konu açık. → Oturum 3'ten sonra Emir: 3 kalıyor, Faz 3'te yeniden (aşağıda).
+
+#### Faz 1-C Oturum 3 — sürükleme ve 10 dk gerçek yük (T16, Emir, 2026-10-25)
+
+Koşullar: hoparlör, Windows ses düzeyi %30. Kayıp blok taban yöntemiyle.
+
+| Çalıştırma | Dosya | Süre | Kayıp blok (taban) | Olay | > 20 ms aralık | Aralık max | Süre max | UI donması (> 100 ms) | İmleç ofseti medyanı (fare olayı) | Ölçüt (≤ 3 blok) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| T16 sürükleme | `engine_mouse_20261025-171811` | 263 s | 0,0 | 0 | 0 | 17,0 ms | 2,3 ms | 21, en uzunu 30,4 s | – | PASS |
+| 10 dk gerçek yük (faz1.md 5.6 protokolü) | `engine_mouse_20261025-172839` | 600,5 s | −0,1 | 0 | 0 | 16,0 ms | 2,1 ms | 34, en uzunu 9,4 s | +0,0, +0,0 px (9095) | PASS |
+
+Kulak testleri ve protokol (evet/hayır, Emir'in sözleriyle):
+
+| Test | Soru | Cevap |
+|---|---|---|
+| T16 | Otomatik çalmada sürüklerken tekleme? | hayır |
+| T16 | Fareyle çalarken sürüklemede ses söndü mü? | evet (süreyi kulakla kestiremedim) |
+| 10 dk | Tekleme duydun mu? | hayır |
+| 10 dk | Dört gündelik iş yapıldı mı (sürükleme, tarayıcı, küçültme, Task Manager)? | evet |
+
+- **UI donmaları sesi etkilemedi:** T16'da 21 (en uzunu 30,4 s), 10 dk'da 34 (en uzunu 9,4 s); ikisinde de kayıp yok.
+- **Küçültme programı kapatmadı:** [faz1.md](faz1.md) 5.6'daki `WND_PROP_VISIBLE` riski gerçekleşmedi.
+- **İşaretler (10 dk):** 95,3 / 126,7 / 237,2 / 281,6 / 328,2 / 349,0 / 542,3 s; planlanan 60 / 180 / 240 / 300 / 360 / 420 / 540 s ile örtüşmüyor. Kayıp olmadığı için olay–işaret eşlemesi gerekmedi.
+
+Değerlendirme (Emir):
+- **Faz 1-C ölçütü geçti;** ayrı ses süreci tetikleyicisi devreye girmedi. Tek süreç + switchinterval 1 ms kalıyor; tetikleyici Faz 3'te (MediaPipe yükü) yeniden sınanacak.
+- **Oturum 2'deki tek kayıp (1312,8 s, 2,2 blok)** bir UI donmasıyla aynı andaydı; ama Oturum 3'te 55 donma (biri 30 s) hiç kayıp üretmedi. Donma tek başına neden değil; o anki başka etken bilinmiyor (açık not, [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6).
+- **Eşik 3 blok kalıyor (Emir'in kararı):** taban yönteminin gürültüsü kayıpsız 10 çalıştırmada −0,1 … +0,4; 3, tek ve duyulmayan bir kesintiye pay bırakıyor. Faz 3'te gerçek yükle yeniden konuşulacak ([kararlar.md](kararlar.md) "Faz 1-C kabulü").
 
 ## Faz 2 — El takibi
 

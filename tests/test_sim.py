@@ -140,6 +140,26 @@ class TestScenario(unittest.TestCase):
         max_step = 2 * math.pi * PitchMap().f_max / SAMPLE_RATE * 10 ** (-12 / 20)
         self.assertLessEqual(np.max(np.abs(np.diff(x))), max_step)
 
+    def test_tau_probe_scenario_renders_clean(self):
+        segments = sim.tau_probe_scenario()
+        self.assertAlmostEqual(segments[-1].end, 7.0)
+        self.assertEqual(sim.segment_at(segments, 1.0), 1)
+        self.assertIsNone(sim.segment_at(segments, 7.5))
+        config = sim.SimConfig(vibrato=False)
+        timeline = sim.simulate_params(sim.scenario_source(segments), 7.0, config)
+        n = int(7.0 * SAMPLE_RATE / BLOCK_SIZE)
+        r = Renderer(initial_log2f=PitchMap().log2f(0.0))
+        x = render_sequence(r, sim.params_per_block(timeline, n, BLOCK_SIZE, SAMPLE_RATE))
+        self.assertEqual((r.clip_blocks, r.nonfinite_blocks), (0, 0))
+        self.assertEqual(r.snaps, 2)                     # first sighting, back after 500 ms
+        max_step = 2 * math.pi * PitchMap().f_max / SAMPLE_RATE * 10 ** (-12 / 20)
+        self.assertLessEqual(np.max(np.abs(np.diff(x))), max_step)
+        # The vibrato is in the hand path: +-30 cent around the middle.
+        hand = sim.scenario_source(segments)
+        cents = [1200 * 3 * (hand(t)[0] - 0.5) for t in np.arange(0.5, 2.5, 0.001)]
+        self.assertAlmostEqual(max(cents), 30.0, delta=0.1)
+        self.assertAlmostEqual(min(cents), -30.0, delta=0.1)
+
     def test_return_during_release_glides_or_snaps_by_level(self):
         # Decision 2026-10-19: back 20 ms into the release -> glide; back
         # 150 ms into the release -> snap, because the gain is below 5 %.
