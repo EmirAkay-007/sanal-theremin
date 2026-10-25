@@ -11,7 +11,7 @@ comparison.
 ## Status
 
 **Phase 0 (environment and measurements) and Phase 1 (audio engine, played
-with the mouse) are done; Phase 2 (hand tracking) is next.** The repository
+with the mouse) are done; Phase 2 (hand tracking, no sound) is in progress.** The repository
 holds the setup scripts, the Phase 0 measurement tools (`tools/`, run guide in
 [`docs/faz0.md`](docs/faz0.md)), the measured
 numbers ([`docs/olcumler.md`](docs/olcumler.md)) and the design documents.
@@ -31,6 +31,15 @@ a 10-minute run under everyday use (window dragging, browser, minimizing, Task
 Manager) with no lost blocks; the ear tests chose glide 15 ms, attack 10 ms
 and release 40 ms as a pre-selection. Run guide for all of Phase 1:
 [`docs/faz1.md`](docs/faz1.md).
+
+Phase 2 measures the tracking side before hands drive the sound: a camera
+thread that always hands over the newest frame with per-frame timestamps,
+MediaPipe Hand Landmarker in VIDEO mode on the CPU, the palm centre, single
+landmarks and the hand size as control features, and
+`tools/hand_probe.py` (overlay, stage times, raw per-frame record,
+`--reanalyze`). The model is downloaded once with
+`python scripts/fetch_model.py` (SHA-256 checked). Run guide:
+[`docs/faz2.md`](docs/faz2.md).
 
 | Phase | Scope |
 |---|---|
@@ -70,7 +79,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_venv.ps1
 Ubuntu 24.04:
 
 ```bash
-sudo apt install python3.12-venv libportaudio2
+sudo apt install python3.12-venv libportaudio2 libegl1
 bash scripts/setup_venv.sh
 source .venv/bin/activate
 ```

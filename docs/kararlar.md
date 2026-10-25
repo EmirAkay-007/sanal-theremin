@@ -214,3 +214,41 @@ Kaynak: Emir'in Oturum 3 sonuçları ve değerlendirmesi (2026-10-25). Ölçüml
 | - | Ayrı ses süreci tetikleyicisi | **Devreye girmedi.** Tek süreç + switchinterval 1 ms kalıyor. Tetikleyici (kayıp blok > 3 ya da duyulur tekleme) Faz 3'te MediaPipe yüküyle yeniden sınanacak ([plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6). |
 | - | Kayıp blok eşiği | **3 blok kalıyor.** Gerekçe (Emir): taban yönteminin gürültüsü kayıpsız 10 çalıştırmada −0,1 … +0,4; 3, tek ve duyulmayan bir kesintiye pay bırakıyor. Faz 3'te gerçek yükle yeniden konuşulacak. |
 | - | Ses parametreleri, ön seçim | **Glide 15 ms, attack 10 ms, release 40 ms** (Faz 1'in sonucu; dayanak "Faz 1-C Oturum 2 kararları"). Kesin değerler Faz 4'te One Euro ile. |
+
+## 2026-10-25 — Faz 2 planı kararları
+
+Kaynak: Emir'in Faz 2 plan onayı ve düzeltmeleri (2026-10-25). Plan: [plan-faz2.md](plan-faz2.md); rehber: [faz2.md](faz2.md).
+
+| # | Konu | Karar |
+|---|---|---|
+| S1 | Takip modu | **VIDEO**, ayrı takip thread'inde; en son kare politikası bizde, atlanan kare sayılır. LIVE_STREAM ve IMAGE yalnız kayıtlı karelerde karşılaştırma için. |
+| S2 | Ayna | Kare **çıkarımdan önce yatay çevrilir** (selfie görünümü). **Not (O1, 2026-10-25):** mediapipe 1.1.0 aynalanmış karede etiketi ters veriyor (sağ el "Left" 0,87, sol el "Right" 0,98; etiket ≠ rol 6109 elin 6089'unda); belgelerdeki "aynalanmış giriş" varsayımı bu sürümde geçerli değil. Etiket → el eşlemesi `tracking.MIRRORED_LABELS_SWAPPED` sabitiyle ters çevrilir; eski kayıtlar `--reanalyze`'da çevrilir. Ayna kararı değişmedi. |
+| S3 | Sessiz AudioEngine (Emir'in madde 6'sı) | **Evet**, B'de f ölçümü (10 dk, aynı süreç, genlik 0). **GIL nabzı f'de kapalı** (düzeltme 1). |
+| S4 | Sabit referans | Kameranın önüne sabitlenmiş **basılı el fotoğrafı**; yazıcı yoksa doldurulmuş eldiven / maket el, sabit bir desteğe bağlı (düzeltme 5). Hangisinin tespit edildiği O1'de kontrol edilir. |
+| S5 | Tek nokta | **9 (orta parmak MCP)** ana; 0 ve 8 ek. |
+| S6 | Titreme tanımı | **1 s kayan ortalama çıkarıldıktan sonra σ** (σ_hf); ham σ ve spektrum yanında. |
+| S7 | PR bölmesi | **2 PR:** A `faz2/hand-tracking`, B `faz2/tracking-measurements`. |
+| S8 | Kontrol bölgesi | **Faz 3'e bırakıldı.** Faz 2 iki bölgeyle raporlar: 400 px (genişliğin 0,625'i, 9 cent/px) ve 320 px (0,5, 11,25 cent/px). |
+| S9 | Geçerlilik | Çalıştırma boyunca **benzersiz fps ≥ 28** ve kamera uyarısı yok. |
+| S10 | Kare kaydı + çevrimdışı tekrar | **Evet**, A'da. |
+| S11 | Pozlama değerleri | **auto, −6, −7**; şebeke titremesi kontrolüyle (düzeltme 2). |
+| S12 | Karar kuralları | 720p (a2 titremesi ≥ %20 az, fps ≥ 28, ≤ +5 ms) ve sabit pozlama (tespit ≥ %99, titreme ≤ 1,2×) **başlangıç önerisi**. Tekrarlar arası yayılım %20'den büyük çıkarsa ya da sonuç sınırdaysa karar rakamlarla yeniden konuşulur. |
+| S13 | Model indirme | Ayrı komut: `python scripts/fetch_model.py` (sürümlü URL, SHA-256). |
+| 1 | GIL nabzı | Nabız ses callback'iyle GIL için yarışır: **f'de kapalı** (orada callback aralıkları ve LOST GIL göstergesi), diğer çalıştırmalarda açık. Nabzın kendi maliyeti bir kez ölçülür (nabızlı / nabızsız çıkarım süresi; `--gil-pulse ab`, O1). |
+| 2 | Şebeke titremesi | Türkiye 50 Hz, lambalar 100 Hz titrer; −6 (~15,6 ms) ve −7 (~7,8 ms) 10 ms'nin katı değil. d'de **kare parlaklığı dizisinin spektrumu** ve otomatik pozlamaya göre farkı raporlanır. Lamba tipi (LED / floresan / akkor / gün ışığı) cevap şablonunda. Sürücü penceresinde Power Line Frequency ayarı varsa **değeri okunur ve kaydedilir, değiştirilmez**. |
+| 3 | Arka plan | Kamera laptopun dahili kamerası ve Emir'e bakıyor; beyaz arka plan uygulanamaz. Yöntem: önden yaygın ışık, açık renk üst, arka duvarın aydınlatılması, arkada pencere yok / perde kapalı; her oturum başında 30 s kontrol. **Geçerlilik kuralı (benzersiz fps ≥ 28) aynen kalır.** |
+| 4 | Sabit yerleşim | Laptop kapağının açısı, masadaki yeri ve el–kamera mesafesi oturumlar arasında aynı: rehberde bantla işaretleme adımı; cevap şablonunda mesafe ve referans el büyüklüğü satırı. |
+| 5 | Yazıcı yoksa | Rehber yedek yöntemi (doldurulmuş eldiven / maket el, sabit desteğe bağlı) adım adım anlatır; O1'de hangisinin tespit edildiği kontrol edilir. |
+| 6 | Kare kayıtları | `--save-frames` kayıtları yüzü ve odayı içerir: **buluta yükleme isteğe bağlı, rehberde varsayılan "yükleme"**. |
+
+## 2026-10-25 — O1 sonrası düzeltmeler (PR A)
+
+Kaynak: Emir'in O1 sonuçları ve düzeltme listesi (2026-10-25). Ayrıntı: [plan-faz2.md](plan-faz2.md), ölçümler: [olcumler.md](olcumler.md) "O1".
+
+| # | Konu | Karar |
+|---|---|---|
+| D1 | Etiket | S2 notu: aynalanmış karede MediaPipe etiketi takas edilir (sabit, yorum, test). Kayıt `tracker.labels = "user-hand"` taşır. |
+| D2 | Kare zamanı | DSHOW'da `grab()` beklemez, `retrieve()` kareyi bekler (OpenCV 5 `cap_dshow.cpp`): **kare zamanı DSHOW'da `t_ready`, V4L2 / MSMF'de `t_grab`**. "decode" aşaması `retrieve()` diye adlandırıldı (DSHOW'da kare bekleme + kopya; MJPG'yi DirectShow grafiği çözer, görünmez). "grab → result / shown" yerine **kare → sonuç / gösterim**. Isınma, benzersiz kare izleme ve MediaPipe zaman damgası kare zamanını kullanır. |
+| D3 | Model indirme | Boyut Content-Length / beklenen boyutla karşılaştırılır; eksikse "download incomplete", 4 deneme, HTTP Range ile sürdürme; hash uyuşmazlığı yalnız tam dosyada. |
+| D4 | NORM_RECT uyarısı | Zararsız: el grafikleri ROI'yi pikselde kare kuruyor (`square_long`); kod değişmedi. |
+| D5 | Power Line Frequency | O3'e kadar **60 Hz kalır**; O3'te 50 Hz ile karşılaştırılır (aydınlık / koyu sahne fps, parlaklık spektrumu, titreme), oturum sonunda 60 Hz'e geri alınır. Faz 0'daki "50 Hz titreme önleme" hipotezi 60 Hz olarak düzeltildi (hâlâ hipotez, H9). S11'in pozlama kararı bu karşılaştırmadan sonra konuşulur. Düzeltme 2'deki "değiştirilmez" yalnız O3 için kalktı. |

@@ -1,0 +1,702 @@
+"""Hand probe (Phase 2 A): live hand tracking with overlay, stage timestamps and a raw record.
+
+No sound. Camera -> MediaPipe HandLandmarker (Tasks API, VIDEO mode, CPU,
+two hands) -> features (palm centre, single points, hand size, roles by
+screen half). Design: docs/plan-faz2.md; run guide: docs/faz2.md.
+
+Threads:
+  camera    theremin.camera.CameraSource: grab + retrieve, timestamps,
+            duplicate check, unique-fps monitor, brightness; publishes the
+            newest frame (one reference assignment).
+  tracker   TrackerLoop below: takes the newest frame, mirrors it (selfie
+            view), runs detect_for_video, computes the features, writes
+            the record and publishes a LiveResult tuple.
+  UI (main) cv2.imshow + cv2.waitKeyEx: the frame the last result was
+            computed on, with its landmarks; numbers in a side panel.
+  pulse     theremin.gilpulse.GilPulse (--gil-pulse on / ab; off = no thread).
+OpenCV's highgui calls stay on the UI thread; VideoCapture is used only by
+the camera thread.
+
+Modes:
+  live (default)    camera; q or Esc quits, or --duration seconds.
+  --save-frames     live, and every unique raw frame goes to a JPEG folder
+                    (a writer thread; the timing of such a run is not a
+                    measurement). The frames show your face and your room:
+                    keep them on your computer.
+  --replay-frames   offline: run the tracker on a saved folder, once per
+                    --running-mode (video, live_stream, image), and compare
+                    the landmarks between the modes.
+  --reanalyze       print the summary of saved runs again (.npz + .json).
+
+Records: data/faz2/hands_<label>_<timestamp>.npz / .json (theremin.handrec).
+Window text is English and ASCII only; keys: q / Esc.
+
+Examples (Windows PowerShell, repository root, venv active):
+  python -u tools\\hand_probe.py
+  python -u tools\\hand_probe.py --duration 120 --gil-pulse ab --label o1
+  python -u tools\\hand_probe.py --duration 20 --save-frames
+  python tools\\hand_probe.py --replay-frames data\\faz2\\frames_<timestamp>
+  python tools\\hand_probe.py --reanalyze data\\faz2\\hands_*.npz
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import glob
+import json
+import math
+import queue
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
+
+from theremin import camera as camera_mod
+from theremin import desktop, features, gilpulse, hand_analysis, handrec, model, tracking
+from theremin.camera import CameraConfig, CameraSource
+from theremin.gilpulse import GilPulse, PulseSchedule
+from theremin.handrec import HandRecorder
+from theremin.mapping import PitchMap
+from theremin import notes
+from theremin.tracking import HandTracker, TimestampMapper, TrackerConfig
+
+TOOL_VERSION = "faz2-a-2"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_OUT = REPO_ROOT / "data" / "faz2"
+WINDOW = "Hand probe"
+PANEL_W = 400
+UI_IDLE_MS = 5
+PANEL_REFRESH_S = 0.1
+RECENT_S = 2.0
+MAX_DURATION_S = 600.0          # record capacity when --duration 0 (until q)
+SAVE_QUEUE = 120
+JPEG_QUALITY = 95
+
+BG = (32, 32, 32)
+TEXT = (230, 230, 230)
+DIM = (150, 150, 150)
+RED = (60, 60, 255)
+GREEN = (90, 220, 90)
+YELLOW = (60, 220, 255)
+COLORS = {features.ROLE_PITCH: (255, 170, 60), features.ROLE_VOLUME: (90, 220, 90),
+          features.ROLE_NONE: (200, 200, 200)}
+
+
+def parse_resolution(text: str) -> tuple[int, int]:
+    try:
+        w, h = (int(v) for v in text.lower().split("x"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("resolution must look like 640x480") from None
+    if w <= 0 or h <= 0:
+        raise argparse.ArgumentTypeError("resolution must be positive")
+    return w, h
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--device", type=int, default=0, help="camera index (default 0)")
+    p.add_argument("--backend", choices=tuple(camera_mod.SET_ORDER), default=None,
+                   help="default: dshow on Windows, v4l2 on Linux")
+    p.add_argument("--resolution", type=parse_resolution, default=(640, 480), help="default 640x480")
+    p.add_argument("--fps", type=float, default=30.0)
+    p.add_argument("--fourcc", default="MJPG")
+    p.add_argument("--warmup", type=float, default=camera_mod.WARMUP_S,
+                   help="seconds left out of the statistics (default 2)")
+    p.add_argument("--duration", type=float, default=120.0,
+                   help=f"seconds after the warm-up; 0 = until q (record capacity {MAX_DURATION_S:g} s)")
+    p.add_argument("--model", type=Path, default=model.DEFAULT_MODEL_PATH)
+    p.add_argument("--gil-pulse", choices=gilpulse.MODES, default="on",
+                   help="GIL pulse: on (default), off, ab (on/off every --pulse-period s)")
+    p.add_argument("--pulse-period", type=float, default=gilpulse.AB_PERIOD_S)
+    p.add_argument("--label", default="free", help="name part of the record files")
+    p.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    p.add_argument("--no-save", action="store_true", help="do not write the record")
+    p.add_argument("--save-frames", nargs="?", const="", default=None, metavar="DIR",
+                   help="also save every unique raw frame as JPEG (default DIR data/faz2/frames_<timestamp>)")
+    p.add_argument("--replay-frames", type=Path, metavar="DIR", help="offline run on saved frames")
+    p.add_argument("--running-mode", default="video,live_stream,image",
+                   help="replay only: comma-separated modes (default all three)")
+    p.add_argument("--reanalyze", nargs="+", metavar="FILE", help="saved .npz runs (globs allowed)")
+    args = p.parse_args(argv)
+    if args.duration < 0:
+        p.error("--duration must be >= 0")
+    if args.pulse_period <= 0:
+        p.error("--pulse-period must be positive")
+    modes = [m.strip() for m in args.running_mode.split(",") if m.strip()]
+    bad = [m for m in modes if m not in tracking.RUNNING_MODES]
+    if bad or not modes:
+        p.error(f"--running-mode: unknown {bad}; choose from {tracking.RUNNING_MODES}")
+    args.running_modes = modes
+    return args
+
+
+# --- tracker thread ------------------------------------------------------------
+
+class LiveResult(NamedTuple):
+    seq: int
+    t_frame: float
+    view: np.ndarray            # mirrored BGR frame the landmarks belong to
+    result: tracking.HandResult
+    hands: list
+    conflict: bool
+    inference_ms: float
+    inference_p50_ms: float     # over the last RECENT_S
+    frame_to_result_ms: float   # frame arrival -> features
+
+
+class TrackerLoop(threading.Thread):
+    """Newest camera frame -> mirror -> detect_for_video -> features -> record."""
+
+    def __init__(self, cv2, cam: CameraSource, tracker, recorder: HandRecorder,
+                 mapper: TimestampMapper, size: tuple[int, int], mirror: bool = True,
+                 clock=time.perf_counter) -> None:
+        super().__init__(name="tracker", daemon=True)
+        self.cv2 = cv2
+        self.cam = cam
+        self.tracker = tracker
+        self.recorder = recorder
+        self.mapper = mapper
+        self.size = size
+        self.mirror = mirror
+        self.clock = clock
+        self.latest: LiveResult | None = None
+        self.error: str | None = None
+        self._halt = threading.Event()
+        self._recent: collections.deque[tuple[float, float]] = collections.deque()
+
+    def stop(self) -> None:
+        self._halt.set()
+        self.cam.new_frame.set()
+
+    def run(self) -> None:
+        try:
+            self._run()
+        except Exception as exc:          # reported by the UI and the summary
+            self.error = f"{type(exc).__name__}: {exc}"
+
+    def _run(self) -> None:
+        last_seq = -1
+        w, h = self.size
+        clock = self.clock
+        while not self._halt.is_set():
+            self.cam.new_frame.wait(0.1)
+            self.cam.new_frame.clear()
+            f = self.cam.latest
+            if f is None or f.seq == last_seq:
+                if not self.cam.is_alive() and self.cam.latest is f:
+                    return
+                continue
+            last_seq = f.seq
+            t_take = clock()
+            view, rgb = tracking.prepare(self.cv2, f.image, self.mirror)
+            ts, bumped = self.mapper.map(f.t_frame)
+            t_inf0 = clock()
+            res = self.tracker.detect(rgb, ts)
+            t_inf1 = clock()
+            hands, conflict = features.frame_features(res.landmarks[:res.n], res.labels[:res.n],
+                                                      res.scores[:res.n], w, h)
+            t_feat = clock()
+            self.recorder.tracker_frame(f.seq, t_take, t_inf0, t_inf1, t_feat, ts, bumped, res,
+                                        [hd.role for hd in hands], conflict)
+            inf = t_inf1 - t_inf0
+            self._recent.append((t_inf1, inf))
+            while self._recent and self._recent[0][0] < t_inf1 - RECENT_S:
+                self._recent.popleft()
+            p50 = float(np.median([d for _, d in self._recent])) * 1000.0
+            self.latest = LiveResult(f.seq, f.t_frame, view, res, hands, conflict, inf * 1000.0, p50,
+                                     (t_feat - f.t_frame) * 1000.0)
+
+
+# --- frame saver -----------------------------------------------------------------
+
+class FrameSaver(threading.Thread):
+    """Writes unique raw frames as JPEG + frames.csv (seq, frame time relative to t0)."""
+
+    def __init__(self, cv2, folder: Path, t0: float) -> None:
+        super().__init__(name="frame-saver", daemon=True)
+        self.cv2 = cv2
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.t0 = t0
+        self.q: queue.Queue = queue.Queue(maxsize=SAVE_QUEUE)
+        self.saved = 0
+        self.dropped = 0
+        self._csv = open(self.folder / "frames.csv", "w", encoding="ascii")
+        self._csv.write("seq,t_frame_s,warmup\n")
+
+    def put(self, frame) -> None:
+        try:
+            self.q.put_nowait(frame)
+        except queue.Full:
+            self.dropped += 1
+
+    def run(self) -> None:
+        params = [self.cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY]
+        while True:
+            frame = self.q.get()
+            if frame is None:
+                break
+            self.cv2.imwrite(str(self.folder / f"{frame.seq:06d}.jpg"), frame.image, params)
+            self._csv.write(f"{frame.seq},{frame.t_frame - self.t0:.6f},{int(frame.warmup)}\n")
+            self.saved += 1
+        self._csv.close()
+
+    def close(self) -> None:
+        self.q.put(None)
+        self.join()
+
+
+# --- drawing -----------------------------------------------------------------------
+
+def display_scale(size: tuple[int, int], area) -> float:
+    """Image scale so that image + panel fit the work area (never above 1)."""
+    if area is None:
+        return 1.0
+    avail_w = area[2] - desktop.FRAME_W - PANEL_W
+    avail_h = area[3] - desktop.FRAME_H
+    return max(0.25, min(1.0, avail_w / size[0], avail_h / size[1]))
+
+
+class Painter:
+    def __init__(self, cv2, size: tuple[int, int], scale: float) -> None:
+        self.cv2 = cv2
+        self.w, self.h = size
+        self.scale = scale
+        self.iw, self.ih = int(round(self.w * scale)), int(round(self.h * scale))
+        self.canvas = np.zeros((max(self.ih, 480), self.iw + PANEL_W, 3), np.uint8)
+        self.pitch_map = PitchMap()
+        self.regions = [features.PitchRegion(f, self.w) for f in features.REGION_FRACTIONS]
+
+    def text(self, s: str, x: int, y: int, color=TEXT, scale: float = 0.45, thick: int = 1) -> None:
+        self.cv2.putText(self.canvas, s, (x, y), self.cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick,
+                         self.cv2.LINE_AA)
+
+    def _pt(self, x: float, y: float) -> tuple[int, int]:
+        return int(round(x * self.scale)), int(round(y * self.scale))
+
+    def frame(self, live: LiveResult | None) -> None:
+        cv2 = self.cv2
+        c = self.canvas
+        c[:] = BG
+        if live is None:
+            self.text("waiting for the camera ...", 20, 40)
+            return
+        img = live.view if self.scale == 1.0 else cv2.resize(live.view, (self.iw, self.ih),
+                                                           interpolation=cv2.INTER_AREA)
+        c[:self.ih, :self.iw] = img
+        # Assignment boundary (image centre) and the start of the 0.625 region.
+        cx = self._pt(self.w / 2, 0)[0]
+        cv2.line(c, (cx, 0), (cx, self.ih - 1), YELLOW, 1)
+        for reg in self.regions:
+            if reg.fraction != 0.5:
+                x0 = self._pt(reg.x0, 0)[0]
+                for y in range(0, self.ih, 12):
+                    cv2.line(c, (x0, y), (x0, min(y + 5, self.ih - 1)), DIM, 1)
+        lm = features.to_px(live.result.landmarks[:live.result.n], self.w, self.h)
+        for i, hand in enumerate(live.hands):
+            color = COLORS[hand.role]
+            pts = [self._pt(x, y) for x, y in lm[i]]
+            for a, b in features.HAND_CONNECTIONS:
+                cv2.line(c, pts[a], pts[b], color, 1, cv2.LINE_AA)
+            for p in pts:
+                cv2.circle(c, p, 2, color, -1, cv2.LINE_AA)
+            cv2.line(c, pts[features.WRIST], pts[features.MIDDLE_MCP], (255, 255, 255), 1, cv2.LINE_AA)
+            pc = self._pt(*hand.center)
+            cv2.drawMarker(c, pc, (0, 255, 255), cv2.MARKER_CROSS, 14, 2)
+            tag = (f"{features.ROLE_NAMES[hand.role]}  {features.LABEL_NAMES[hand.label]} "
+                   f"{hand.score:.2f}")
+            wx, wy = pts[features.WRIST]
+            self.text(tag, max(2, wx - 60), min(self.ih - 6, wy + 22), color, 0.5, 1)
+
+    def panel(self, lines: list[tuple[str, tuple]]) -> None:
+        x = self.iw + 14
+        self.canvas[:, self.iw:] = BG
+        y = 26
+        for s, color in lines:
+            if s:
+                self.text(s, x, y, color)
+            y += 21
+
+
+def panel_lines(live: LiveResult | None, cam: CameraSource, tracker_info: dict, pulse_mode: str,
+                elapsed: float, duration: float, pitch_map: PitchMap, w: int) -> list:
+    fps, p50 = cam.monitor.snapshot      # stats() would iterate a deque the camera thread changes
+    lines = [(f"Hand probe  mediapipe {tracker_info['mediapipe']}  "
+              f"{tracker_info['running_mode'].upper()} CPU", TEXT), ("", TEXT)]
+    lines.append((f"camera   unique {fps:5.1f} fps   p50 {p50:5.1f} ms", TEXT))
+    lines.append((f"frames {cam.frames}   duplicates {cam.duplicates}   failed {cam.failed_reads}", DIM))
+    if live is not None:
+        lines.append((f"inference {live.inference_ms:5.1f} ms   p50 (2 s) {live.inference_p50_ms:5.1f} ms",
+                      TEXT))
+        lines.append((f"frame -> result {live.frame_to_result_ms:5.1f} ms", TEXT))
+        lines.append((f"hands {live.result.n}" + ("   SAME HALF" if live.conflict else ""),
+                      YELLOW if live.conflict else TEXT))
+        regions = [features.PitchRegion(fr, w) for fr in features.REGION_FRACTIONS]
+        for hand in sorted(live.hands, key=lambda hd: hd.role):
+            name = features.ROLE_NAMES[hand.role]
+            lines.append((f"{name:<6} label {features.LABEL_NAMES[hand.label]:<5} {hand.score:.2f}",
+                          COLORS[hand.role]))
+            lines.append((f"   x {hand.center[0]:6.1f}  y {hand.center[1]:6.1f}  size {hand.size:5.1f} px",
+                          COLORS[hand.role]))
+            if hand.role == features.ROLE_PITCH:
+                reg = regions[0]
+                u = reg.u(hand.center[0])
+                if 0.0 <= u <= 1.0:
+                    note, cents = notes.nearest(pitch_map.log2f(u))
+                    lines.append((f"   region {reg.px:.0f} px: {note} {cents:+.0f} c  "
+                                  f"{reg.cents_per_px(pitch_map):.2f} cent/px", DIM))
+                else:
+                    lines.append((f"   region {reg.px:.0f} px: outside", DIM))
+    lines.append(("", TEXT))
+    lines.append((f"GIL pulse {pulse_mode}", DIM))
+    end = f" / {duration:.0f}" if duration > 0 else ""
+    lines.append((f"time {max(0.0, elapsed):5.0f}{end} s" + ("   (warm-up)" if elapsed < 0 else ""), DIM))
+    if cam.warning:
+        lines.append((camera_mod.warning_text(fps, p50)[:44], RED))
+        lines.append(("  " + camera_mod.warning_text(fps, p50)[44:], RED))
+    lines.append(("", TEXT))
+    lines.append(("q / Esc   quit, summary, save", DIM))
+    return lines
+
+
+# --- live run ------------------------------------------------------------------------
+
+def run_ui(cv2, painter: Painter, cam: CameraSource, loop: TrackerLoop, recorder: HandRecorder,
+           tracker_info: dict, pulse_mode: str, duration: float, area) -> str:
+    cv2.namedWindow(WINDOW, cv2.WINDOW_AUTOSIZE)
+    if area is not None:
+        cv2.moveWindow(WINDOW, area[0] + 8, area[1] + 8)
+    shown = -1
+    t_panel = 0.0
+    reason = "duration"
+    while True:
+        now = time.perf_counter()
+        if cam.t_first is not None:
+            elapsed = now - cam.t_first - cam.warmup_s
+            if duration > 0 and elapsed >= duration:
+                break
+        else:
+            elapsed = -cam.warmup_s
+        if cam.error or loop.error or (not cam.is_alive()):
+            reason = f"stopped: {cam.error or loop.error or 'camera thread ended'}"
+            break
+        live = loop.latest
+        new = live is not None and live.seq != shown
+        if new or now - t_panel >= PANEL_REFRESH_S:
+            if new:
+                painter.frame(live)
+            painter.panel(panel_lines(live, cam, tracker_info, pulse_mode, elapsed, duration,
+                                      painter.pitch_map, painter.w))
+            cv2.imshow(WINDOW, painter.canvas)
+            t_panel = now
+        key = cv2.waitKeyEx(1 if new else UI_IDLE_MS)
+        if new:
+            recorder.shown(live.seq, time.perf_counter())
+            shown = live.seq
+        if key in (ord("q"), ord("Q"), 27):
+            reason = "key"
+            break
+        try:
+            if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
+                reason = "window closed"
+                break
+        except cv2.error:
+            reason = "window closed"
+            break
+    cv2.destroyAllWindows()
+    return reason
+
+
+def live_main(args) -> int:
+    try:
+        model.verify(args.model)
+    except model.ModelError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    import cv2
+    w, h = args.resolution
+    cfg = CameraConfig(device=args.device, width=w, height=h, fps=args.fps, fourcc=args.fourcc,
+                       backend=args.backend, warmup_s=args.warmup)
+    print(f"OpenCV {cv2.__version__}, Python {sys.version.split()[0]}")
+    tracker = HandTracker(args.model, TrackerConfig(running_mode="video"))
+    tinfo = tracker.info()
+    print(f"MediaPipe {tinfo['mediapipe']}, HandLandmarker VIDEO, CPU, num_hands {tinfo['num_hands']}, "
+          f"model SHA-256 OK")
+    try:
+        cap, cam_info = camera_mod.open_capture(cv2, cfg)
+    except RuntimeError as exc:
+        tracker.close()
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    print(f"Camera {cam_info['backend'].upper()} [{args.device}]: requested {cam_info['requested']} -> "
+          f"{cam_info['actual']}, open {cam_info['open_ms']:.0f} ms")
+    print("Settings read back: " + ", ".join(f"{k} {v}" for k, v in cam_info["settings_before"].items()))
+    size = (int(cam_info["settings_before"]["FRAME_WIDTH"]) or w,
+            int(cam_info["settings_before"]["FRAME_HEIGHT"]) or h)
+
+    run_s = args.duration if args.duration > 0 else MAX_DURATION_S
+    capacity = int((run_s + args.warmup + 5.0) * max(args.fps, 30.0) * 1.5)
+    recorder = HandRecorder(capacity)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    t0 = time.perf_counter()
+    saver = None
+    if args.save_frames is not None:
+        folder = Path(args.save_frames) if args.save_frames else args.out / f"frames_{stamp}"
+        saver = FrameSaver(cv2, folder, t0)
+        (folder / "camera.json").write_text(json.dumps(cam_info, indent=2), encoding="utf-8")
+        print(f"Saving frames to {folder} (timing of this run is not a measurement). "
+              "The frames show your face and your room: keep them local.")
+    cam = CameraSource(cap, recorder, warmup_s=args.warmup, on_frame=saver.put if saver else None,
+                       backend=cam_info["backend"])
+    mapper = TimestampMapper(t0)
+    loop = TrackerLoop(cv2, cam, tracker, recorder, mapper, size)
+    schedule = PulseSchedule(args.gil_pulse, t0, args.pulse_period)
+    pulse = GilPulse(schedule, capacity=int((run_s + args.warmup + 5.0) * 1100))
+    area = desktop.work_area()
+    painter = Painter(cv2, size, display_scale(size, area))
+
+    with desktop.timer_resolution_1ms() as timer:
+        print(f"Timer resolution: timeBeginPeriod(1) -> {timer}. GIL pulse: {args.gil_pulse}. "
+              f"Warm-up {args.warmup:g} s, then {'until q' if args.duration == 0 else f'{args.duration:g} s'}.",
+              flush=True)
+        if saver:
+            saver.start()
+        cam.start()
+        loop.start()
+        pulse.start()
+        reason = "error"
+        try:
+            reason = run_ui(cv2, painter, cam, loop, recorder, tinfo, args.gil_pulse, args.duration, area)
+        except KeyboardInterrupt:
+            reason = "Ctrl+C"
+        finally:
+            pulse.stop()
+            loop.stop()
+            loop.join(2.0)
+            cam.stop()
+            cam.join(2.0)
+            pulse.join(2.0)
+            settings_after = camera_mod.read_settings(cv2, cap)
+            cap.release()
+            tracker.close()
+            if saver:
+                saver.close()
+    print(f"Stopped ({reason}).")
+    if cam.error or loop.error:
+        print(f"ERROR: {cam.error or loop.error}", file=sys.stderr)
+
+    arrays = recorder.arrays()
+    pt, pl = pulse.arrays()
+    cam_info["settings_after"] = settings_after
+    changed = {k: (cam_info["settings_before"][k], v) for k, v in settings_after.items()
+               if cam_info["settings_before"].get(k) != v}
+    meta = {
+        "tool": TOOL_VERSION, "label": args.label, "stamp": stamp, "t0": t0, "stop_reason": reason,
+        "camera": cam_info, "frame_time": camera_mod.frame_time_key(cam_info["backend"]),
+        "tracker": tinfo, "size": list(size),
+        "warmup_s": args.warmup, "duration_arg_s": args.duration,
+        "gil_pulse": schedule._asdict(), "pulse_dropped": pulse.dropped,
+        "frames_saved": saver is not None,
+        "saver": {"saved": saver.saved, "dropped": saver.dropped, "folder": str(saver.folder)} if saver else None,
+        "camera_failed_reads": cam.failed_reads, "record_overflow": recorder.overflow,
+        "timer_resolution": timer, "work_area": list(area) if area else None,
+        "display_scale": painter.scale, "platform": sys.platform, "python": sys.version.split()[0],
+        "opencv": cv2.__version__, "events": recorder.events,
+        "region_fractions": list(features.REGION_FRACTIONS),
+    }
+    summary = hand_analysis.summarize(arrays, meta, (pt, pl), schedule)
+    print(hand_analysis.format_summary(summary, meta), flush=True)
+    if changed:
+        print("  NOTE: camera settings differ at the end: "
+              + ", ".join(f"{k} {a} -> {b}" for k, (a, b) in changed.items()))
+    if saver:
+        print(f"  frames saved: {saver.saved} (dropped {saver.dropped}) in {saver.folder}")
+        print("  This run saved frames: its timing is not a measurement.")
+    if recorder.overflow:
+        print(f"  WARNING: record full, {recorder.overflow} frames not stored")
+    if not args.no_save:
+        meta["summary"] = summary
+        arrays["pulse_t"], arrays["pulse_late"] = pt, pl
+        base = handrec.save(args.out / f"hands_{args.label}_{stamp}", arrays, meta)
+        print(f"  raw data: {base}.npz / .json", flush=True)
+    return 0 if not (cam.error or loop.error) else 1
+
+
+# --- reanalyze -----------------------------------------------------------------------
+
+def expand(patterns: list[str]) -> list[Path]:
+    out: list[Path] = []
+    for pat in patterns:
+        hits = sorted(glob.glob(pat))
+        out.extend(Path(h) for h in (hits or [pat]))
+    return out
+
+
+def reanalyze(patterns: list[str]) -> int:
+    status = 0
+    for path in expand(patterns):
+        try:
+            arrays, meta = handrec.load(path)
+        except (OSError, ValueError) as exc:
+            print(f"{path}: ERROR {exc}", file=sys.stderr)
+            status = 1
+            continue
+        sched = PulseSchedule(**meta["gil_pulse"]) if meta.get("gil_pulse") else PulseSchedule("off")
+        pulse = (arrays.get("pulse_t", np.empty(0)), arrays.get("pulse_late", np.empty(0)))
+        summary = hand_analysis.summarize(arrays, meta, pulse, sched)
+        print(f"\n=== {path} ({meta.get('label', '?')}, {meta.get('stamp', '?')}, tool {meta.get('tool', '?')})")
+        if meta.get("frames_saved"):
+            print("  This run saved frames: its timing is not a measurement.")
+        if meta.get("labels_converted"):
+            print(f"  Older record: {meta['labels_converted']}.")
+        print(hand_analysis.format_summary(summary, meta))
+    return status
+
+
+# --- replay --------------------------------------------------------------------------
+
+def read_frame_list(folder: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """frames.csv -> (seq, frame time s, warmup); older folders call the column t_grab_s."""
+    rows = np.loadtxt(Path(folder) / "frames.csv", delimiter=",", skiprows=1, ndmin=2)
+    if rows.size == 0:
+        raise ValueError(f"{folder}: no frames")
+    return rows[:, 0].astype(np.int64), rows[:, 1], rows[:, 2].astype(bool)
+
+
+def match_hands(a: np.ndarray, b: np.ndarray, w: int, h: int) -> float:
+    """Largest landmark distance (px) between two frames' hands, slots matched by palm centre.
+
+    a, b: (n, 21, 3) normalized with the same n (1 or 2).
+    """
+    pa, pb = features.to_px(a, w, h), features.to_px(b, w, h)
+    if a.shape[0] == 2:
+        ca, cb = features.palm_center(pa), features.palm_center(pb)
+        straight = np.linalg.norm(ca - cb, axis=1).sum()
+        crossed = np.linalg.norm(ca - cb[::-1], axis=1).sum()
+        if crossed < straight:
+            pb = pb[::-1]
+    return float(np.linalg.norm(pa - pb, axis=-1).max())
+
+
+def replay_mode(cv2, tracker, folder: Path, seqs, times, warm, size, mode: str) -> HandRecorder:
+    rec = HandRecorder(int(seqs.max()) + 1)
+    w, h = size
+    base = time.perf_counter()
+    for s, t, wu in zip(seqs, times, warm):
+        rec.camera_frame(int(s), base + t, base + t, False, bool(wu), math.nan)
+    if mode == "live_stream":
+        start = time.perf_counter() - times[0]
+        submitted = {}
+        for s, t in zip(seqs, times):
+            img = cv2.imread(str(folder / f"{int(s):06d}.jpg"))
+            _, rgb = tracking.prepare(cv2, img)
+            delay = start + t - time.perf_counter()
+            if delay > 0:
+                time.sleep(delay)
+            ts = int(round(t * 1000.0))
+            t_sub = time.perf_counter()
+            tracker.submit(rgb, ts)
+            submitted[ts] = (int(s), t_sub)
+        time.sleep(1.0)
+        for ts, res, t_cb in tracker.take_async():
+            if ts not in submitted:
+                continue
+            s, t_sub = submitted[ts]
+            hands, conflict = features.frame_features(res.landmarks[:res.n], res.labels[:res.n],
+                                                      res.scores[:res.n], w, h)
+            rec.tracker_frame(s, t_sub, t_sub, t_cb, t_cb, ts, False, res,
+                              [hd.role for hd in hands], conflict)
+        return rec
+    mapper = TimestampMapper(0.0)
+    for s, t in zip(seqs, times):
+        img = cv2.imread(str(folder / f"{int(s):06d}.jpg"))
+        t_take = time.perf_counter()
+        _, rgb = tracking.prepare(cv2, img)
+        ts, bumped = mapper.map(t)
+        t0 = time.perf_counter()
+        res = tracker.detect(rgb, ts)
+        t1 = time.perf_counter()
+        hands, conflict = features.frame_features(res.landmarks[:res.n], res.labels[:res.n],
+                                                  res.scores[:res.n], w, h)
+        rec.tracker_frame(int(s), t_take, t0, t1, time.perf_counter(), ts, bumped, res,
+                          [hd.role for hd in hands], conflict)
+    return rec
+
+
+def compare_records(ref: dict, other: dict, size) -> dict:
+    """Landmark agreement of two replays of the same frames."""
+    w, h = size
+    both = ref["processed"] & other["processed"] & ~ref["warmup"]
+    same_n = both & (ref["n_hands"] == other["n_hands"])
+    diffs = []
+    for i in np.flatnonzero(same_n & (ref["n_hands"] > 0)):
+        n = int(ref["n_hands"][i])
+        diffs.append(match_hands(ref["landmarks"][i, :n], other["landmarks"][i, :n], w, h))
+    d = np.asarray(diffs)
+    return {
+        "frames_both": int(both.sum()),
+        "missing_in_other": int((ref["processed"] & ~ref["warmup"] & ~other["processed"]).sum()),
+        "same_hand_count": float(same_n.sum() / both.sum()) if both.sum() else math.nan,
+        "landmark_max_px_p50": pct(d, 50), "landmark_max_px_p95": pct(d, 95),
+        "landmark_max_px_max": float(d.max()) if d.size else math.nan,
+    }
+
+
+def pct(x, q) -> float:
+    return hand_analysis.pct(x, q)
+
+
+def replay_main(args) -> int:
+    import cv2
+    folder = args.replay_frames
+    seqs, times, warm = read_frame_list(folder)
+    first = cv2.imread(str(folder / f"{int(seqs[0]):06d}.jpg"))
+    if first is None:
+        print(f"ERROR: cannot read {folder / f'{int(seqs[0]):06d}.jpg'}", file=sys.stderr)
+        return 1
+    size = (first.shape[1], first.shape[0])
+    print(f"Replay of {len(seqs)} frames ({size[0]}x{size[1]}) from {folder}")
+    print("Timing here is offline (JPEG frames, no camera); compare modes with each other only.")
+    records = {}
+    for mode in args.running_modes:
+        with HandTracker(args.model, TrackerConfig(running_mode=mode)) as tracker:
+            rec = replay_mode(cv2, tracker, folder, seqs, times, warm, size, mode)
+        arrays = rec.arrays()
+        records[mode] = arrays
+        t = hand_analysis.timing_summary(arrays)
+        d = hand_analysis.detection_summary(arrays)
+        name = "submit -> callback" if mode == "live_stream" else "inference"
+        print(f"\n[{mode}] processed {t['processed']} of {int((~warm).sum())} frames; "
+              f"{name} {hand_analysis._d(t['inference'])}")
+        print(f"  detection: 2 hands {d['hands_2'] * 100:.1f} %, 1 hand {d['hands_1'] * 100:.1f} %, "
+              f"0 hands {d['hands_0'] * 100:.1f} %")
+        if not args.no_save:
+            meta = {"tool": TOOL_VERSION, "label": f"replay_{mode}", "replay_of": str(folder),
+                    "size": list(size), "tracker": tracker.info(), "events": []}
+            base = handrec.save(args.out / f"replay_{mode}_{time.strftime('%Y%m%d-%H%M%S')}", arrays, meta)
+            print(f"  raw data: {base}.npz / .json")
+    ref_mode = args.running_modes[0]
+    for mode in args.running_modes[1:]:
+        c = compare_records(records[ref_mode], records[mode], size)
+        print(f"\n{mode} vs {ref_mode}: frames in both {c['frames_both']}, missing in {mode} "
+              f"{c['missing_in_other']}, same hand count {c['same_hand_count'] * 100:.1f} %; "
+              f"largest landmark difference per frame p50 {c['landmark_max_px_p50']:.2f} / "
+              f"p95 {c['landmark_max_px_p95']:.2f} / max {c['landmark_max_px_max']:.2f} px")
+    return 0
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    if args.reanalyze:
+        return reanalyze(args.reanalyze)
+    if args.replay_frames:
+        return replay_main(args)
+    return live_main(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

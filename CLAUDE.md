@@ -12,8 +12,12 @@ Phase 0: environment and measurements (tools in `tools/`, results in
 A `faz1/dsp-core` (pure DSP core, mapping, camera simulation, offline
 renderer), B `faz1/audio-engine` (sounddevice stream, shared state,
 statistics, headless probe), C `faz1/mouse-ui` (`tools/mouse_theremin.py`,
-control thread, ear tests, real-load measurement). Next: Phase 2 (hand
-tracking).
+control thread, ear tests, real-load measurement). **Phase 2 (hand tracking,
+no sound) in progress** (plan approved 2026-10-25, `docs/plan-faz2.md`): PR A
+`faz2/hand-tracking` (camera thread, MediaPipe tracker, features, raw record,
+GIL pulse, model download, `tools/hand_probe.py`), then PR B
+`faz2/tracking-measurements` (measurement scenarios a-f, jitter / spectrum /
+loss analysis, 720p, exposure, silent audio engine).
 
 ## Read first
 
@@ -21,6 +25,8 @@ tracking).
 - `docs/plan-faz0-faz1.md` - Phase 0 steps and Phase 1 audio engine design
   (section 3; 3.8, 3.9, 3.10 = what PRs A, B, C implemented; 3.11 = the
   LOST floor method).
+- `docs/plan-faz2.md` - Phase 2 design: threads, VIDEO mode, features,
+  measurements a-f, hypotheses, what MediaPipe does inside (GIL, tracking).
 - `docs/kararlar.md` - decision log. Decisions recorded there are settled;
   do not reopen them without the owner.
 - `docs/olcumler.md` - measured numbers. Never invent measurements.
@@ -43,7 +49,8 @@ scripts/
   setup_venv.ps1        Windows setup (main platform), ASCII only
   setup_venv.sh         Ubuntu setup (secondary)
   check_env.py          Python version, sys.path isolation, single OpenCV package,
-                        theremin importable from src/
+                        theremin importable from src/, model file (warning only)
+  fetch_model.py        MediaPipe hand model -> models/, SHA-256 checked (Phase 2)
 src/theremin/
   mapping.py            u_p/u_v -> log2 f / gain (G3-G6, -12 dBFS, dead zone),
                         hand-loss gate (hold, level-based snap, snap_id), Params tuple
@@ -75,9 +82,25 @@ src/theremin/
   audio/record.py       RecordingRenderer: Renderer that records each block's Params
                         and taus (allocation-free ring) for an exact replay; taus
                         switch at a block start
+  camera.py             Phase 2: camera thread (DSHOW / V4L2, Phase 0 settings order),
+                        newest frame, per-frame timestamps (arrival: t_ready on DSHOW,
+                        t_grab on V4L2 / MSMF), duplicates, unique-fps
+                        warning (< 25 fps or p50 > 40 ms), brightness, settings readout
+  tracking.py           HandLandmarker (Tasks API, VIDEO, CPU, 2 hands), monotonic ms
+                        timestamps, results as fixed arrays, mirrored labels swapped to the
+                        user's hand (O1); mediapipe imported lazily
+  features.py           palm centre (0, 5, 9, 13, 17), single points (9, 0, 8), hand size
+                        (0-9), roles by screen half, px -> cent (regions 0.625 / 0.5 of
+                        the width) and dB
+  model.py              model URL (versioned), SHA-256, download (size check, retries,
+                        Range resume), verify
+  handrec.py            per-frame raw record (.npz/.json) written by three threads
+  hand_analysis.py      summary: camera, stage times, detection, GIL pulse
+  gilpulse.py           1 ms pulse thread: does inference hold the GIL? (on / off / ab)
 tools/                  one file each, argparse. Phase 0 measurement tools do not
                         import src/theremin; Phase 1+ tools do.
-                        Run guides: docs/faz0.md (Phase 0), docs/faz1.md (Phase 1)
+                        Run guides: docs/faz0.md (Phase 0), docs/faz1.md (Phase 1),
+                        docs/faz2.md (Phase 2)
   camera_probe.py       camera format/fps/buffer readback, open time, frame intervals
   cam_latency.py        cam-to-screen latency: automatic flash mode, ms counter mode
   audio_probe.py        WASAPI latency, underflows, loopback click round trip,
@@ -92,12 +115,15 @@ tools/                  one file each, argparse. Phase 0 measurement tools do no
   mouse_theremin.py     Phase 1 C: OpenCV window played with the mouse, camera
                         simulation, autoplay, A/B and blind ABX, live lost-block
                         counter, closing summary, session .npz/.json
+  hand_probe.py         Phase 2: live hand tracking with overlay, stage times, closing
+                        summary, raw record (data/faz2/), --save-frames,
+                        --replay-frames (video / live_stream / image), --reanalyze
 tests/                  unittest, hardware-free (python -m unittest discover -s tests)
 docs/                   design documents (Turkish); faz0.md = Phase 0 run guide
 ```
 
-Planned (not created yet): the rest of `src/theremin/` (Phase 2),
-`models/` (`*.task` files, git-ignored). `data/` is git-ignored.
+`models/` holds the downloaded `hand_landmarker.task` (git-ignored; created by
+`scripts/fetch_model.py`). `data/` is git-ignored.
 
 ## Setup and run
 
@@ -114,7 +140,7 @@ python -m unittest discover -s tests -v
 Ubuntu 24.04:
 
 ```bash
-sudo apt install python3.12-venv libportaudio2
+sudo apt install python3.12-venv libportaudio2 libegl1   # libegl1: mediapipe 1.x on Linux
 bash scripts/setup_venv.sh
 source .venv/bin/activate      # also unsets PYTHONPATH (ROS 2 isolation)
 python scripts/check_env.py
@@ -142,6 +168,15 @@ python -u tools\engine_probe.py --output-device 15 --scenario all   # 3 x 10 min
 python tools\engine_probe.py --reanalyze data\faz1\engine_*.npz      # no sound card
 ```
 
+Phase 2 hand probe (Windows, camera; guide in `docs/faz2.md`):
+
+```powershell
+python scripts\fetch_model.py                            # once
+python -u tools\hand_probe.py                             # 120 s, q / Esc quits
+python -u tools\hand_probe.py --duration 120 --gil-pulse ab --label o1-free
+python tools\hand_probe.py --reanalyze data\faz2\hands_*.npz   # no camera
+```
+
 Phase 1 C mouse theremin (Windows, sound card; guide and ear tests in
 `docs/faz1.md` section 5; set the Windows volume to ~30 % first):
 
@@ -160,7 +195,14 @@ python -u tools\mouse_theremin.py --output-device 15 --duration 600 --sim --auto
   and two OpenCV packages break `cv2`. `check_env.py` fails if two are
   installed.
 - MediaPipe: use the Tasks API (`HandLandmarker`). The legacy
-  `mp.solutions` API does not exist in current releases.
+  `mp.solutions` API does not exist in current releases. Phase 2: VIDEO mode
+  on the tracker thread, CPU delegate, frames mirrored before inference;
+  the model file is checked by SHA-256 on every load.
+- Camera: `VideoCapture` only on the camera thread, highgui (`imshow`,
+  `waitKeyEx`) only on the UI thread. Every camera setting a tool changes
+  must be read first and restored on exit.
+- `--save-frames` folders show the owner's face and room: never commit or
+  upload them unless the owner asks.
 - Platform-independent code: `pathlib` for paths, OS-specific code in one place.
 - Audio callback: no locks, I/O, `print`, per-sample Python loops or
   allocations. See `docs/plan-faz0-faz1.md`, section 3.5. `Renderer.render()`,
