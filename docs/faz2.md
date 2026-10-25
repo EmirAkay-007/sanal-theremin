@@ -31,7 +31,7 @@ python -m unittest discover -s tests -v
 - `fetch_model.py` ~7,8 MB indirir. **Beklenen:** `downloaded: SHA-256 fbc2a300…cde1 OK (7819105 bytes)`; ikinci çalıştırmada `present: …`. Dosya git'e girmez (`.gitignore`: `models/*.task`).
 - `check_env.py`: yeni satır `[check] hand landmarker model (Phase 2)` → `…\models\hand_landmarker.task SHA-256 OK`.
 - Testleri iki kez çalıştırmanın nedeni: modelden önce gerçek MediaPipe testleri `skipped` görünür (`needs models/hand_landmarker.task`), modelden sonra çalışır. **Beklenen:** ikincisinde hepsi `OK`, `skipped` yalnız ses kartı / ekran gerektirenler.
-- **Sorun varsa:** `fetch_model.py` hash hatası verirse dosya kaydedilmez; ağ (proxy, antivirüs) indirmeyi bozmuş olabilir, tekrar dene ve hata metnini bana gönder.
+- **Sorun varsa:** bağlantı koparsa betik kendisi 4 kez dener ve kalan kısmı HTTP Range ile ister (`attempt 1/4: download incomplete, … of 7819105 bytes`). Dört deneme de biterse `download incomplete: X of 7819105 bytes` der ve `models\hand_landmarker.task.part`'ı bırakır: betiği yeniden çalıştırmak kaldığı yerden sürdürür. Hash hatası artık yalnız dosya tam indiğinde çıkar; o zaman dosya kaydedilmez, hata metnini bana gönder. (O1'de ilk indirme 7 429 728 baytta kopmuş ve yanlışlıkla "hash mismatch" denmişti; `curl.exe -C -` ile alınan dosyanın hash'i doğru.)
 
 ### 1.2 Ölçüm koşulları
 
@@ -88,7 +88,7 @@ python tools\camera_probe.py --backend dshow --show-settings --warmup 60
 ```
 
 Açılan sürücü penceresinde:
-- **Video Proc Amp** sekmesinde **Power Line Frequency** (bazı sürücülerde "Anti Flicker" ya da "PowerLine Frequency") gibi bir satır varsa değerini yaz (ör. `50 Hz`, `60 Hz`, `Disabled`, `Auto`). **Değiştirme.**
+- **Video Proc Amp** sekmesinde **Power Line Frequency** (bazı sürücülerde "Anti Flicker" ya da "PowerLine Frequency") gibi bir satır varsa değerini yaz (ör. `50 Hz`, `60 Hz`, `Disabled`, `Auto`). **Değiştirme.** (O1'de 60 Hz bulundu; O3'e kadar 60 Hz kalır, O3'te 50 Hz ile karşılaştırılıp sonunda geri alınacak.)
 - **Camera Control** sekmesinde **Low Light Compensation** kutusunun kapalı olduğuna bak. Açıksa kapat ve bana yaz (Faz 0'da kapatmıştın).
 - **Cancel** ile kapat. Bu çalıştırmanın ölçüm sonuçlarını kullanma (Faz 0'daki gibi; pencere yalnız okumak için).
 
@@ -201,13 +201,14 @@ Summary (warm-up excluded)
   camera warning: … s on during the run; whole run within the thresholds (unique fps >= 25, p50 <= 40 ms)
   brightness    : mean …, min …, max … (0-255)
   processed     : …, skipped (newer frame arrived) …, timestamp bumps …
-  decode        : p50 … / p95 … / max … ms (n …)
+  frame time    : t_ready (DSHOW); retrieve() = wait for frame + copy
+  retrieve()    : p50 … / p95 … / max … ms (n …)
   wait in slot  : …
   mirror + RGB  : …
   inference     : …
   features      : …
-  grab -> result: …
-  grab -> shown : …
+  frame->result : …
+  frame->shown  : …
   inference, 1 hand: …
   inference, 2 hands: …
   detection     : 0 hands … %, 1 hand … %, 2 hands … %
@@ -228,13 +229,14 @@ Summary (warm-up excluded)
 | `brightness` | Karelerin ortalama parlaklığı | Oturumlar arası karşılaştırma için yaz |
 | `skipped` | Çıkarım sürerken gelip hiç işlenmeyen kareler | Çıkarım 33 ms'den kısaysa ~0 |
 | `timestamp bumps` | MediaPipe'a giden zaman damgasının düzeltildiği kare sayısı | 0 |
-| `decode` | MJPG çözme (OpenCV, kamera thread'i) | Birkaç ms |
-| `wait in slot` | Karenin çözülmesinden takip thread'inin alışına kadar | Küçük; büyükse takip thread'i geride |
+| `frame time` | Karenin elimize geçtiği an hangi zaman: DSHOW'da `t_ready` (retrieve() döndü), V4L2 / MSMF'de `t_grab` | DSHOW'da `t_ready` |
+| `retrieve()` | DSHOW'da bir sonraki karenin beklenmesi + kopya (O1'den önce yanlışlıkla "decode" deniyordu; MJPG'yi sürücü grafiği çözer, görünmez) | DSHOW'da ≈ kare aralığı (~32 ms); süre değil, bekleme |
+| `wait in slot` | Karenin gelmesinden takip thread'inin alışına kadar | Küçük; büyükse takip thread'i geride |
 | `inference` | `detect_for_video` süresi | arge'nin tahmini 5–15 ms; ölçülecek |
 | `inference, 1 hand / 2 hands` | El sayısına göre | Tek elde daha uzun bekleniyor: MediaPipe 2 el izleyemezken her karede avuç dedektörünü de çalıştırıyor |
-| `grab -> result` | Karenin sürücüden çıkışından özelliklerin hazır olmasına | Pozlama → sürücü süresi (Faz 0: kamera + ekran 69 ms) bunun dışında |
-| `grab -> shown` | … overlay'in ekrana verilmesine | Pencere çiziminin payı |
-| `label != role` | MediaPipe etiketinin ekran yarısıyla çeliştiği el sayısı | 3.2'de eller yarı değiştirmediği için çelişki = etiketin ters dönmesi |
+| `frame->result` | Karenin gelmesinden özelliklerin hazır olmasına (slotta bekleme + ayna + çıkarım + özellik) | Pozlama → kare süresi (Faz 0: kamera + ekran 69 ms) bunun dışında |
+| `frame->shown` | … overlay'in ekrana verilmesine | Pencere çiziminin payı |
+| `label != role` | El etiketinin (kullanıcının eli; MediaPipe'ın aynalanmış karedeki ters etiketi çevrilmiş, kararlar.md S2 notu) ekran yarısıyla çeliştiği el sayısı | 3.2'de eller yarı değiştirmediği için çelişki = etiketin gerçekten ters dönmesi; az |
 | `GIL pulse inside / outside` | Nabzın çıkarım sırasında ve dışında uyanma gecikmesi | İçerisi dışarıyla aynı mertebede (≪ çıkarım süresi) → MediaPipe GIL'i bırakıyor (H8) |
 | `inference, pulse on / off` | Nabız açık ve kapalı dilimlerde çıkarım | Fark nabzın maliyeti |
 

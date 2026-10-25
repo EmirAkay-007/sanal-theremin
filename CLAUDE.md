@@ -83,14 +83,17 @@ src/theremin/
                         and taus (allocation-free ring) for an exact replay; taus
                         switch at a block start
   camera.py             Phase 2: camera thread (DSHOW / V4L2, Phase 0 settings order),
-                        newest frame, per-frame timestamps, duplicates, unique-fps
+                        newest frame, per-frame timestamps (arrival: t_ready on DSHOW,
+                        t_grab on V4L2 / MSMF), duplicates, unique-fps
                         warning (< 25 fps or p50 > 40 ms), brightness, settings readout
   tracking.py           HandLandmarker (Tasks API, VIDEO, CPU, 2 hands), monotonic ms
-                        timestamps, results as fixed arrays; mediapipe imported lazily
+                        timestamps, results as fixed arrays, mirrored labels swapped to the
+                        user's hand (O1); mediapipe imported lazily
   features.py           palm centre (0, 5, 9, 13, 17), single points (9, 0, 8), hand size
                         (0-9), roles by screen half, px -> cent (regions 0.625 / 0.5 of
                         the width) and dB
-  model.py              model URL (versioned), SHA-256, download, verify
+  model.py              model URL (versioned), SHA-256, download (size check, retries,
+                        Range resume), verify
   handrec.py            per-frame raw record (.npz/.json) written by three threads
   hand_analysis.py      summary: camera, stage times, detection, GIL pulse
   gilpulse.py           1 ms pulse thread: does inference hold the GIL? (on / off / ab)

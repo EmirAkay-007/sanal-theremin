@@ -109,7 +109,7 @@ Backend seçimi henüz yok; cam-to-screen gecikmesi (`cam_latency.py`) ölçüld
 ### Kamera — sahne parlaklığı bulgusu (Oturum 3, 2026-10-19, Emir)
 
 - Kamera koyu duvar kâğıtlı monitöre bakarken (telafi kapalı) DSHOW iki kez 19,96 fps verdi (p50 48 ms). Aynı yerleşimde monitörde tam ekran beyaz Not Defteri açıkken 29,95 fps (p50 32 ms).
-- Yani fps'i odanın ışığı değil, kameranın gördüğü sahnenin parlaklığı belirliyor. Telafi kapalı olsa da koyu sahnede kamera pozlamayı uzatıyor. Değerler basamaklı (30 / 20 / 15 fps); hipotez: 50 Hz titreme önleme, pozlamayı 10 ms katlarında seçiyor.
+- Yani fps'i odanın ışığı değil, kameranın gördüğü sahnenin parlaklığı belirliyor. Telafi kapalı olsa da koyu sahnede kamera pozlamayı uzatıyor. Değerler basamaklı (30 / 20 / 15 fps); ~~hipotez: 50 Hz titreme önleme, pozlamayı 10 ms katlarında seçiyor.~~ **Hipotez düzeltildi (2026-10-25, Emir, O1):** sürücüde Power Line Frequency **60 Hz** (şebeke 50 Hz). 30 / 20 / 15 fps (33,3 / 50 / 66,7 ms) 60 Hz titreme önlemenin 8,33 ms katlarına uyuyor; 50 Hz'de basamaklar 30 / 25 / 20 olurdu. Hâlâ hipotez (H9): O3'te 60 ve 50 Hz karşılaştırılacak ([plan-faz2.md](plan-faz2.md) d).
 - Faz 2/3 açık konusu (karar değil): uygulama pozlamayı kendisi sabitlesin mi? [plan-faz0-faz1.md](plan-faz0-faz1.md) Bölüm 6.
 
 ### Kamera: cam-to-screen gecikmesi — flash modu (`tools/cam_latency.py --mode flash`)
@@ -442,11 +442,24 @@ Plan: [plan-faz2.md](plan-faz2.md); rehber: [faz2.md](faz2.md). Geçerlilik: ça
 
 | Oturum | Tarih | Lamba tipi | Power Line Frequency | Kapak üst kenarı (cm) | Kamera–el (cm) | Referans el büyüklüğü (px) | Parlaklık ort. | Not |
 |---|---|---|---|---|---|---|---|---|
-| O1 | | | | | | | | |
+| O1 | 2026-10-25 | LED | 60 Hz (şebeke 50 Hz) | ~27 (masadan) | 55–60 (yüz–kamera 45–50) | yok (yazıcı yok) | 91,2 | koyu üst; ölçekleme %125; sürücü: Backlight Comp 3, Exposure −6 (Auto), Gain 1, White Balance 4600 (Auto). Şablonda boş: prizde, güç modu, perde, tavan ışığı, yerleşim işaretlendi |
 
 ### O1 — kurulum, serbest çalıştırma, GIL nabzı (`tools/hand_probe.py`, PR A)
 
-(Emir'in O1 sonuçlarıyla doldurulacak: benzersiz fps, aşama süreleri, el sayısına göre çıkarım, etiket kontrolü, nabız içi/dışı gecikme, nabızlı/nabızsız çıkarım, sabit referansın tespit oranı.)
+Emir, 2026-10-25. Kayıt `hands_o1-free_20261025-191735` (120 s, `--gil-pulse ab`, araç faz2-a-1).
+
+- **Kamera (geçerli, S9):** benzersiz 29,91 fps, aralık p50 32,04 / p95 48,43 ms, uyarı 0 s. Parlaklık ort. 91,2.
+- **Low Light Compensation açık bulundu** (Faz 0'da kapatılmıştı). Emir kapattı; ikinci açılışta kapalı kaldı. Sürücü ayarı kendiliğinden geri dönebiliyor: kamera modülünün başlangıç fps uyarısının gerekçesini doğruluyor.
+- **Çıkarım:** p50 14,43 / p95 16,63 / max 31,49 ms. El sayısına göre: 1 el 16,01, 2 el 14,24, 0 el 9,03 ms (n 7). Atlanan kare 0, zaman damgası düzeltmesi 0.
+- **Tespit:** 0 el %0,2, 1 el %29,3, 2 el %70,5.
+- **GIL nabzı:** çıkarım içinde gecikme p50 0,62 / max 8,04 ms, dışında p50 0,61 / max 4,19 ms → **H8'in nabız kısmı desteklendi** (f kısmı O4'te). Nabız açık / kapalı çıkarım 14,54 / 14,34 ms: nabzın maliyeti ~0,2 ms.
+- **Aşama süreleri — eski araçta yanlış adlandırılmış:** "decode" p50 31,76 / p95 48,13 ms kare aralığına eşit; DSHOW'da `grab()` beklemiyor, `retrieve()` bir sonraki kareyi bekliyor (OpenCV 5 `cap_dshow.cpp`, [plan-faz2.md](plan-faz2.md) Bölüm 2). Bu yüzden "grab → result" p50 47,07 ve "grab → shown" p50 55,42 ms bu bekleyişi de içeriyor. Düzeltilmiş kare → sonuç / kare → gösterim: aynı kaydın `--reanalyze` çıktısından (Emir dolduracak): kare → sonuç p50 … / p95 … ms, kare → gösterim p50 … / p95 … ms.
+- **Etiket:** aynalanmış karede ters. Sağ el (sağ yarı, PITCH) "Left" 0,87, sol el "Right" 0,98; etiket ≠ rol 6109 elin 6089'unda. Belgelerdeki "aynalanmış giriş" varsayımı mediapipe 1.1.0'da geçerli değil ([kararlar.md](kararlar.md) S2 notu). Etiket çevrildikten sonra gerçek ters dönme sayısı: `--reanalyze` çıktısından (Emir dolduracak): … / … el.
+- **Göz kontrolü:** pencere sığıyor; iskeletler ellerin üstünde; sağ el PITCH, sol el VOLUME.
+- **Anlık el büyüklüğü** (referans konum değil): sağ 77,9 px, sol 83,7 px.
+- **Sabit referans:** yazıcı yok, henüz yok. Emir O2'den önce eldiven deneyecek; olmazsa referanssız devam.
+- **Model indirme:** ilk indirme 7 429 728 / 7 819 105 baytta koptu (IncompleteRead) ve araç bunu "hash mismatch" diye bildirdi (düzeltildi, [kararlar.md](kararlar.md) D3). Dosya `curl.exe -C -` ile alındı, hash doğru.
+- **MediaPipe uyarısı** `landmark_projection_calculator.cc:81 Using NORM_RECT without IMAGE_DIMENSIONS …`: kaynaktan incelendi, zararsız (ROI pikselde kare; [plan-faz2.md](plan-faz2.md) Bölüm 2).
 
 Sonraki ölçümler (O2–O4, PR B): avuç merkezi ve tek nokta titremesi ayrı ayrı, el büyüklüğü, vibrato, 720p, pozlama, el kaybı ve etiket, sessiz ses motoruyla LOST.
 

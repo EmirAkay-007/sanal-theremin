@@ -20,7 +20,7 @@ B, A merge edilince başlar. Plandan küçük sapma (A'nın uygulaması sırası
 ```
 kamera thread'i                     takip thread'i                              UI thread'i (ana)
  grab() → t_grab                     en son kareyi al (seq yeni mi?) → t_take   imshow + waitKeyEx
- retrieve() → t_ready (MJPG çözüldü)  ayna + BGR→RGB → t_inf0                    overlay: landmark'lar, avuç merkezi,
+ retrieve() → t_ready                 ayna + BGR→RGB → t_inf0                    overlay: landmark'lar, avuç merkezi,
  kopya mı? (önceki kareyle bayt bayt)  detect_for_video(img, ts_ms) → t_inf1     orta çizgi, PITCH/VOLUME, fps,
  benzersiz fps / p50 (kayan 2 s)       özellikler → t_feat                       çıkarım ms, uyarı
  parlaklık                             ham kayda yaz                             gösterildi → t_shown
@@ -30,32 +30,34 @@ kamera thread'i                     takip thread'i                              
 
 - `VideoCapture` yalnız kamera thread'inde; `imshow`/`waitKeyEx`/`putText` yalnız UI thread'inde. Thread'ler arası değişmez tuple'lar, tek referans ataması; takip thread'i yeni kareyi `threading.Event` ile bekler.
 - **Her zaman en son kare:** DSHOW'da `CAP_PROP_BUFFERSIZE` çalışmıyor (Faz 0). Kamera thread'i durmadan okuduğu için sürücü kuyruğu birikmez; takip thread'i slottaki son kareyi alır. Çıkarım sürerken gelen ve hiç alınmayan benzersiz kareler `skipped` diye sayılır. Kopya kareler çıkarıma gitmez, sayılır.
-- **Aşama zamanları** (`perf_counter`, kare başına): `t_grab`, `t_ready`, `t_take`, `t_inf0`, `t_inf1`, `t_feat`, `t_shown`. Rapor: çözme, slotta bekleme, ayna + RGB, çıkarım, özellik, `t_grab → t_feat`, `t_grab → t_shown`, ayrıca el sayısına göre çıkarım süresi. Pozlama → `t_grab` arası bu araçla ölçülemez; Faz 0'ın kamera + ekran 69 ms'si geçerli.
-- **Olası darboğazlar:** çıkarım süresi; GIL (aşağıda); MJPG çözme (720p'de daha pahalı); `imshow`/`waitKey` (`desktop.timer_resolution_1ms()` açık); kopya kare kontrolü (`np.array_equal`, kare başına ~0,3 ms, ölçülecek).
+- **Aşama zamanları** (`perf_counter`, kare başına): `t_grab` (grab() döndü), `t_ready` (retrieve() döndü), `t_take`, `t_inf0`, `t_inf1`, `t_feat`, `t_shown`. **Kare zamanı** (karenin elimize geçtiği an) arka uca bağlı (O1 düzeltmesi, aşağıda): DSHOW'da `t_ready`, V4L2 / MSMF'de `t_grab`. Rapor: `retrieve()` (`t_ready − t_grab`), slotta bekleme, ayna + RGB, çıkarım, özellik, kare → sonuç (`t_feat − kare zamanı`), kare → gösterim (`t_shown − kare zamanı`), ayrıca el sayısına göre çıkarım süresi. Pozlama → kare zamanı arası bu araçla ölçülemez; Faz 0'ın kamera + ekran 69 ms'si geçerli.
+- **DSHOW'da grab / retrieve (OpenCV 5 `cap_dshow.cpp`, O1 sonrası doğrulandı):** `grab()` yalnız cihazın bağlı olduğuna bakar ve hemen döner (`VideoCapture_DShow::grabFrame`). `retrieve()` `videoInput::getPixels`'i çağırır: Sample Grabber'ın olayını 1 s'ye kadar bekler (`WaitForSingleObject`), sonra kareyi kopyalar ve dikey çevirir. Kare RGB24 gelir: MJPG'yi DirectShow grafiği `SampleCB`'den önce çözer, yani **çözme süresi buradan görünmez**. `SampleCB` önceki kare alınmadan yeni kare gelirse onu atar. Sonuç: DSHOW'da `t_ready − t_grab` bir sonraki karenin beklenmesidir (O1: p50 31,76 ms ≈ kare aralığı), eski adı "decode" yanlıştı; eski "grab → result" bu bekleyişi de sayıyordu. V4L2'de `grab()` `select()` + `VIDIOC_DQBUF` ile bekler ve `retrieve()` dönüştürür (`cap_v4l.cpp`); MSMF'de `grab()` `ReadSample` / okuyucu callback'inin `Wait`'inde bekler (`cap_msmf.cpp`). Orada kare zamanı `t_grab`, `retrieve()` dönüştürme süresidir (Faz 3'te V4L2'de ölçülecek). Eski kayıtların kare zamanı arka uçtan çıkarılır; `--reanalyze` düzeltilmiş aşamaları verir.
+- **Olası darboğazlar:** çıkarım süresi; GIL (aşağıda); MJPG çözme (DSHOW'da sürücü grafiğinde, görünmez; 720p'de daha pahalı); `imshow`/`waitKey` (`desktop.timer_resolution_1ms()` açık); kopya kare kontrolü (`np.array_equal`, kare başına ~0,3 ms, ölçülecek).
 
 ### MediaPipe'ın içi (mediapipe 1.1.0 Python paketi ve kaynak, 2026-10-25)
 
 - Python API'si `ctypes` ile `libmediapipe`'ı çağırıyor; her çağrı tek işçili bir `ThreadPoolExecutor`'da (SerialDispatcher) çalışıyor. `ctypes.CDLL` çağrıları C kodu süresince GIL'i bırakır; sonucun Python nesnelerine çevrilmesi GIL'i tutar. Beklenti: çıkarım GIL'i tutmaz (H8). Bulut ön kontrolü (ölçüm değil): örnek görüntüde çıkarım ~23 ms sürerken 1 ms'lik nabzın gecikmesi p50 0,13 / p99 0,58 ms; `tests/test_tracking.py` bunu her çalıştırmada kontrol eder.
 - `hand_landmarker_graph.cc` (master): VIDEO ve LIVE_STREAM modunda önceki karede `num_hands` kadar el izleniyorsa avuç dedektörü atlanır. `num_hands=2` ile kadrajda tek el varken dedektör her karede çalışır: **çıkarım süresi el sayısına bağlı**, rapor ayrı verir. Grafikte landmark yumuşatması yok: ölçülen titreme modelin kendisinin. IMAGE modu hiç izlemez (her karede dedektör).
 - Linux'ta (bulut, Faz 3'te Ubuntu) `libmediapipe` `libEGL.so.1` istiyor: `sudo apt install libegl1`.
+- **Uyarı `landmark_projection_calculator.cc:81 Using NORM_RECT without IMAGE_DIMENSIONS is only supported for the square ROI` (O1'de görüldü) zararsız.** Kaynak: hesaplayıcı IMAGE_DIMENSIONS yokken döndürmeyi normalize birimlerde uygular (`x' = (cos·x − sin·y)·w_n + x_c`, `y' = (sin·x + cos·y)·h_n + y_c`); bu, ROI piksel cinsinden kare olduğunda (`w_n·W = h_n·H`) doğru piksel döndürmesidir, değilse en-boy oranı bozulur. İki el grafiği de ROI'yi `RectTransformationCalculator` ile `square_long: true` kurar (`hand_landmarks_detector_graph.cc` ve `hand_detector_graph.cc`): ROI her zaman pikselde kare, 640×480 girişte de. Bulut deneyi (ölçüm değil): aynı el 640×480 ve 640×640 tuvalde, 0/30/60/90° döndürülmüş; landmark farkı en çok 3,46 / 3,95 / 4,71 / 2,39 px, ortalama 1,77 / 1,88 / 2,31 / 0,97 px, açıyla artmıyor (en-boy hatası onlarca px ve açıyla büyüyen fark verirdi).
 
 ## 3. Kamera modülü (`src/theremin/camera.py`)
 
 - DSHOW, MJPG 640×480 30 fps; ayar sırası FPS → W → H → FOURCC (OpenCV 5 `cap_dshow.cpp`, Faz 0). Isınma 2 s istatistiğe girmez. Backend seçimi tek yerde (Windows DSHOW, Linux V4L2).
 - **Benzersiz kare izleme:** kopya = önceki kareyle bayt bayt aynı (camera_probe ile aynı tanım). Kayan 2 s pencerede benzersiz fps ve aralık p50; **uyarı: < 25 fps veya p50 > 40 ms** (plan-faz0-faz1 Bölüm 6, Emir'in eşiği). Ekranda `CAMERA SLOW: …`, açılış/kapanış anları kayda olay olarak girer.
 - **Parlaklık:** her karenin 8'de bir alt örneğinin ortalaması (0–255). Sahne parlaklığı fps'i belirlediği için (olcumler.md Oturum 3) fps düşüşleri parlaklıkla eşlenebilir; B'de pozlama karşılaştırmasında spektrumu da kullanılır (düzeltme 2).
-- **Ayarlar:** açılışta ve çıkışta `AUTO_EXPOSURE`, `EXPOSURE`, `GAIN`, `BRIGHTNESS`, … okunur ve kayda yazılır; fark varsa özet söyler. Yazma ve geri yükleme (pozlama) B'de; DSHOW'da `CAP_PROP_EXPOSURE`'ın birimi B'de OpenCV 5 kaynağından doğrulanacak. Power Line Frequency OpenCV özelliği değil: sürücü penceresinden okunur, değiştirilmez (düzeltme 2).
+- **Ayarlar:** açılışta ve çıkışta `AUTO_EXPOSURE`, `EXPOSURE`, `GAIN`, `BRIGHTNESS`, … okunur ve kayda yazılır; fark varsa özet söyler. Yazma ve geri yükleme (pozlama) B'de; DSHOW'da `CAP_PROP_EXPOSURE`'ın birimi B'de OpenCV 5 kaynağından doğrulanacak. Power Line Frequency OpenCV özelliği değil: sürücü penceresinden okunur. O1'de 60 Hz bulundu; O3'e kadar 60 Hz kalır, O3'te 50 Hz ile karşılaştırılır ve sonunda geri alınır (Emir, O1 sonrası; düzeltme 2'nin "değiştirilmez"i O3 için kalktı).
 
 ## 4. Takip modülü (`src/theremin/tracking.py`)
 
 - Tasks API `HandLandmarker`, `num_hands=2`, CPU delegesi, güven eşikleri MediaPipe varsayılanı (0,5 / 0,5 / 0,5), kayda yazılır.
 - **Mod: VIDEO** (S1). Gerekçe: çıkarım 33 ms'den kısa kaldıkça iki modun gecikmesi aynı; VIDEO'da kare düşürme bizde (sayılır) ve çıkarım süresi doğrudan ölçülür; LIVE_STREAM'de MediaPipe meşgulken kare atar (callback gelmez) ve her sonuç için bir thread daha GIL alır. Bulut doğrulaması (aynı 80 kare, `--replay-frames`): LIVE_STREAM ile VIDEO'nun landmark'ları birebir aynı (fark 0,00 px); IMAGE ~10 px farklı (izleme yok, her karede dedektör) ve ~1,7 kat yavaş.
-- **Zaman damgası:** `ts_ms = round((t_grab − t0)·1000)`; kesin artış zorlanır (`önceki + 1`) ve sayılır; beklenen 0. Kopya kareler çıkarıma gitmez.
-- **Model:** `models/hand_landmarker.task`, sürümlü URL (`float16/1`), SHA-256 `fbc2a300…cde1`, 7 819 105 bayt; `python scripts/fetch_model.py` (geçici dosyaya indirir, hash tutarsa yeniden adlandırır); takip modülü her yüklemede hash'i kontrol eder; `check_env.py` dosya yoksa uyarır (S13: kurulum betiğine eklenmedi).
+- **Zaman damgası:** `ts_ms = round((kare zamanı − t0)·1000)` (O1'deki kayıtta `t_grab`; ikisi de monoton); kesin artış zorlanır (`önceki + 1`) ve sayılır; beklenen 0. Kopya kareler çıkarıma gitmez.
+- **Model:** `models/hand_landmarker.task`, sürümlü URL (`float16/1`), SHA-256 `fbc2a300…cde1`, 7 819 105 bayt; `python scripts/fetch_model.py` (`.part` dosyasına indirir, boyut ve hash tutarsa yeniden adlandırır; kopan bağlantıyı 4 denemeye kadar HTTP Range ile kaldığı yerden sürdürür, eksik indirmeyi "download incomplete: X of Y bytes" diye bildirir, `.part`'ı bir sonraki çalıştırma için bırakır; O1'de ilk indirme 7 429 728 / 7 819 105 baytta kopmuş ve "hash mismatch" diye raporlanmıştı); takip modülü her yüklemede hash'i kontrol eder; `check_env.py` dosya yoksa uyarır (S13: kurulum betiğine eklenmedi).
 
 ## 5. Özellikler (`src/theremin/features.py`)
 
-- **Ayna:** kare çıkarımdan önce yatay çevrilir (S2); overlay kullanıcının aynada gördüğü gibi, sağ el sağ yarıda. MediaPipe'ın sağ/sol etiketinin bu görüntüde doğru çıktığı O1'de kontrol edilir (bulutta yalnız etiketin çevirmeyle ters döndüğü görüldü; hangisinin "doğru" olduğunu gerçek kamera söyler).
+- **Ayna:** kare çıkarımdan önce yatay çevrilir (S2); overlay kullanıcının aynada gördüğü gibi, sağ el sağ yarıda. **Etiket (O1 sonucu):** mediapipe 1.1.0 aynalanmış karede sağ eli (sağ yarı, PITCH) "Left" (0,87), sol eli "Right" (0,98) diye etiketledi; etiket ≠ rol 6109 elin 6089'unda. Belgelerdeki "giriş aynalanmış varsayılır" bu sürümde geçerli değil: model eli görüntüde göründüğü gibi adlandırıyor. `tracking.MIRRORED_LABELS_SWAPPED` etiketi kullanıcının eline çevirir; kayıt bunu `tracker.labels = "user-hand"` ile belirtir, eski kayıtlar yüklenirken çevrilir. mediapipe yükseltilince O1 özetindeki "label != role" ile yeniden kontrol edilir.
 - Mesafeler px'te (x·W, y·H; MediaPipe'ın normalizasyonu eksenlerde farklı).
 - **Avuç merkezi:** 0, 5, 9, 13, 17 ortalaması. **Tek nokta:** 9 (ana), 0 ve 8 ek (S5). Ham kayıtta 21 nokta.
 - **El büyüklüğü:** 0–9 arası px.
@@ -100,11 +102,13 @@ Hipotezler: **H1** oran < 2,24 (Düzeltme 3). **H2** a0'da avuç merkezi σ_hf 0
 
 ### c. 640×480 ile 1280×720
 
-Aynı ortamda a0 (1 × 30 s), a2 (3 × 30 s), b (1 tur) iki çözünürlükte. Çıktı: çıkarım, çözme, `t_grab → t_feat`, benzersiz fps, σ_hf (genişliğe oranla ve cent), el büyüklüğü (görüş açısı 4:3 / 16:9). Kural (başlangıç önerisi): 720p yalnız a2 titremesi ≥ %20 azalır, fps ≥ 28 kalır ve toplam süre ≤ +5 ms ise.
+Aynı ortamda a0 (1 × 30 s), a2 (3 × 30 s), b (1 tur) iki çözünürlükte. Çıktı: çıkarım, `retrieve()`, kare → sonuç, benzersiz fps, σ_hf (genişliğe oranla ve cent), el büyüklüğü (görüş açısı 4:3 / 16:9). Kural (başlangıç önerisi): 720p yalnız a2 titremesi ≥ %20 azalır, fps ≥ 28 kalır ve toplam süre ≤ +5 ms ise.
 
 ### d. Otomatik ile kısa sabit pozlama
 
-auto, −6 (~15,6 ms), −7 (~7,8 ms) (S11; birim B'de kaynaktan doğrulanır). Her biri: a0 (30 s), a2 (2 × 30 s); ayrıca koyu sahne (lamba kapalı ya da kamera koyu bir yüzeye yakın) 30 s serbest el. Çıktı: benzersiz fps (açık / koyu), tespit oranı, σ_hf, çıkarım. **Şebeke titremesi (düzeltme 2):** Türkiye 50 Hz, lambalar 100 Hz titrer; 15,6 ve 7,8 ms 10 ms'nin katı değil, kareden kareye parlaklık dalgalanabilir ve landmark gürültüsüne eklenir. 30 fps'te 100 Hz, 10 Hz'e katlanır (100 − 3·30). Rapor: kare parlaklığı dizisinin spektrumu (özellikle ~10 Hz), σ'sı ve otomatik pozlamaya göre farkı; landmark spektrumunda aynı tepe var mı. **H6** sabit pozlamada koyu sahnede benzersiz fps ≥ 28. Kural (başlangıç önerisi): tespit ≥ %99 ve a2 titremesi otomatiğin ≤ 1,2 katı ise sabit pozlama. Her ayar değişikliği çıkışta geri yüklenir; oturum sonunda `camera_probe` ve sürücü penceresiyle kontrol.
+auto, −6 (~15,6 ms), −7 (~7,8 ms) (S11; birim B'de kaynaktan doğrulanır). Her biri: a0 (30 s), a2 (2 × 30 s); ayrıca koyu sahne (lamba kapalı ya da kamera koyu bir yüzeye yakın) 30 s serbest el. Çıktı: benzersiz fps (açık / koyu), tespit oranı, σ_hf, çıkarım. **Şebeke titremesi (düzeltme 2):** Türkiye 50 Hz, lambalar 100 Hz titrer; 15,6 ve 7,8 ms 10 ms'nin katı değil, kareden kareye parlaklık dalgalanabilir ve landmark gürültüsüne eklenir. 30 fps'te 100 Hz, 10 Hz'e katlanır (100 − 3·30). Rapor: kare parlaklığı dizisinin spektrumu (özellikle ~10 Hz), σ'sı ve otomatik pozlamaya göre farkı; landmark spektrumunda aynı tepe var mı.
+
+**Power Line Frequency 60 / 50 Hz (O1 sonrası ek, Emir):** sürücüde ayar 60 Hz, şebeke 50 Hz. Faz 0'ın fps basamakları (30 / 20 / 15) 60 Hz titreme önlemenin pozlama katlarına (8,33 ms; kare aralığı 33,3 / 50 / 66,7 ms) uyuyor, 50 Hz'inkine (10 ms; 30 / 25 / 20) uymuyor (hipotez H9, olcumler.md Oturum 3). O3'te otomatik pozlamayla iki ayar karşılaştırılır: her biri için aydınlık sahne 30 s ve koyu sahne 30 s serbest el (benzersiz fps, aralık p50 ve dağılımı: hangi basamaklar), a2 1 × 30 s (σ_hf), kare parlaklığı spektrumu (~10 Hz tepe) ve σ'sı. Sıra: önce 60 Hz (mevcut), sonra 50 Hz; oturum sonunda 60 Hz'e geri alınır ve sürücü penceresinde kontrol edilir (ayar sürücü penceresinden elle; OpenCV özelliği değil). **H9** 60 Hz'de koyu sahne basamakları 20 / 15 fps, 50 Hz'de 25 / 20 fps. **H10** lamba 100 Hz titriyorsa 60 Hz ayarında parlaklık spektrumunda ~10 Hz tepesi 50 Hz ayarındakinden yüksek (LED sürücüsü titremiyorsa iki ayarda da tepe yok; o zaman H10 sınanamaz diye yazılır). Pozlama kararı (S11, S12) iki ayardan hangisiyle verileceği bu sonuçla konuşulur. **H6** sabit pozlamada koyu sahnede benzersiz fps ≥ 28. Kural (başlangıç önerisi): tespit ≥ %99 ve a2 titremesi otomatiğin ≤ 1,2 katı ise sabit pozlama. Her ayar değişikliği çıkışta geri yüklenir; oturum sonunda `camera_probe` ve sürücü penceresiyle kontrol.
 
 ### e. El kaybı ve sağ/sol etiketi
 
@@ -120,7 +124,7 @@ e1 normal çalma 60 s; e2 eller yan yana orta çizgide 30 s; e3 çapraz (komutla
 |---|---|---|---|
 | O1 | A | Kurulum, model, testler, ortamın hazırlanması ve işaretlenmesi, Power Line Frequency, serbest çalıştırma (ab nabız), sabit referans adaylarının tespiti, isteğe bağlı kare kaydı | ~40 dk |
 | O2 | B | a, b | ~45 dk |
-| O3 | B | c, d, geri yükleme kontrolü | ~50 dk |
+| O3 | B | c, d, Power Line 60 / 50 Hz karşılaştırması, geri yükleme kontrolü | ~65 dk |
 | O4 | B | e, f | ~35 dk |
 
 ## 9. Bulutta / Windows'ta
