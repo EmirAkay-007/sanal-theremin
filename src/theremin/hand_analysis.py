@@ -128,7 +128,8 @@ def detection_summary(a: dict) -> dict:
     frac = (lambda m: float(m.sum()) / total if total else math.nan)
     has_pitch = (roles == features.ROLE_PITCH).any(axis=1)
     has_volume = (roles == features.ROLE_VOLUME).any(axis=1)
-    # Label against role: the pitch hand should be labelled Right, the volume hand Left.
+    # Label against role: the pitch hand should be labelled Right, the volume hand Left
+    # (labels are the user's hands, tracking.MIRRORED_LABELS_SWAPPED).
     valid = roles != features.ROLE_NONE
     disagree = valid & (((roles == features.ROLE_PITCH) & (labels != features.LABEL_RIGHT))
                         | ((roles == features.ROLE_VOLUME) & (labels != features.LABEL_LEFT)))

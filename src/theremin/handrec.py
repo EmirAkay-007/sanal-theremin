@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from theremin import features
-from theremin.tracking import MAX_HANDS, HandResult
+from theremin.tracking import MAX_HANDS, HandResult, swaps_labels
 
 FORMAT = "theremin-hands-1"
 N = features.N_LANDMARKS
@@ -123,7 +123,13 @@ def save(base: Path, arrays: dict[str, np.ndarray], meta: dict) -> Path:
 
 
 def load(path: Path) -> tuple[dict[str, np.ndarray], dict]:
-    """Read a run from its .npz (the .json next to it gives the description)."""
+    """Read a run from its .npz (the .json next to it gives the description).
+
+    Records written before the handedness fix (tool faz2-a-1: no
+    tracker["labels"]) hold MediaPipe's raw labels; with a mirrored input
+    they are swapped here, as the tracker does now, and
+    meta["labels_converted"] says so.
+    """
     path = Path(path)
     npz = path.with_suffix(".npz")
     with np.load(npz) as z:
@@ -132,6 +138,15 @@ def load(path: Path) -> tuple[dict[str, np.ndarray], dict]:
     meta = json.loads(js.read_text(encoding="utf-8")) if js.exists() else {}
     if meta and meta.get("format") != FORMAT:
         raise ValueError(f"{js}: format {meta.get('format')!r}, expected {FORMAT!r}")
+    tracker = meta.get("tracker")
+    if (tracker and "labels" not in tracker and "labels" in arrays
+            and swaps_labels(tracker.get("mirror", True))):
+        old = arrays["labels"]
+        new = old.copy()
+        new[old == features.LABEL_LEFT] = features.LABEL_RIGHT
+        new[old == features.LABEL_RIGHT] = features.LABEL_LEFT
+        arrays["labels"] = new
+        meta["labels_converted"] = "raw MediaPipe labels swapped (mirrored input, tracker.py)"
     return arrays, meta
 
 

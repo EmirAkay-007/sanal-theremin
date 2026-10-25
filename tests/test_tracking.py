@@ -63,6 +63,21 @@ class ResultTest(unittest.TestCase):
         self.assertEqual(list(r.labels), [features.LABEL_LEFT, features.LABEL_RIGHT])
         self.assertAlmostEqual(float(r.scores[0]), 0.9, places=6)
 
+    def test_mirrored_labels_are_swapped(self):
+        # Session O1 (mediapipe 1.1.0, mirrored frames): the right hand came
+        # back "Left", the left hand "Right". The record must name the user's hand.
+        self.assertTrue(tracking.MIRRORED_LABELS_SWAPPED)
+        self.assertTrue(tracking.swaps_labels(True))
+        self.assertFalse(tracking.swaps_labels(False))
+        a = np.zeros((21, 3))
+        raw = fake_result([("Left", 0.87, a), ("Right", 0.98, a)])
+        r = tracking.result_to_arrays(raw, swap=True)
+        self.assertEqual(list(r.labels), [features.LABEL_RIGHT, features.LABEL_LEFT])
+        self.assertAlmostEqual(float(r.scores[0]), 0.87, places=6)    # score stays with its hand
+        r = tracking.result_to_arrays(fake_result([("Left", 0.9, a)]), swap=True)
+        self.assertEqual(list(r.labels), [features.LABEL_RIGHT, features.LABEL_NONE])
+        self.assertEqual(tracking.swap_label(features.LABEL_NONE), features.LABEL_NONE)
+
     def test_empty_slots_are_nan(self):
         r = tracking.result_to_arrays(fake_result([("Right", 0.7, np.zeros((21, 3)))]))
         self.assertEqual(r.n, 1)
@@ -91,6 +106,8 @@ class RealTrackerTest(unittest.TestCase):
             info = t.info()
             self.assertEqual(info["running_mode"], "video")
             self.assertEqual(info["model_sha256"], model.MODEL_SHA256)
+            self.assertEqual(info["labels"], tracking.LABEL_CONVENTION)
+            self.assertTrue(info["labels_swapped"])
             for k in range(3):
                 _, rgb = tracking.prepare(cv2, frame)
                 r = t.detect(rgb, 33 * k)

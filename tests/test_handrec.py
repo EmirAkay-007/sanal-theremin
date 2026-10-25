@@ -72,6 +72,25 @@ class RecorderTest(unittest.TestCase):
         np.testing.assert_array_equal(a["landmarks"], rec.arrays()["landmarks"])
         self.assertEqual(meta["events"][0]["kind"], "camera_warning_on")
 
+    def test_load_swaps_raw_labels_of_old_records(self):
+        # Before the handedness fix the record held MediaPipe's raw labels:
+        # on mirrored frames the PITCH hand (slot 1) was labelled Left.
+        rec = synthetic_run(40, warm=0)
+        raw = rec.arrays()
+        raw["labels"] = np.where(raw["labels"] >= 0, 1 - raw["labels"], raw["labels"]).astype(np.int8)
+        self.assertEqual(HA.detection_summary(raw)["label_role_disagree_hands"], 80)
+        with tempfile.TemporaryDirectory() as d:
+            old = handrec.save(Path(d) / "old", raw, {"tool": "faz2-a-1", "tracker": {"mirror": True}})
+            new = handrec.save(Path(d) / "new", rec.arrays(),
+                               {"tracker": {"mirror": True, "labels": "user-hand"}})
+            a_old, m_old = handrec.load(old)
+            a_new, m_new = handrec.load(new)
+        self.assertIn("labels_converted", m_old)
+        self.assertNotIn("labels_converted", m_new)
+        np.testing.assert_array_equal(a_old["labels"], rec.arrays()["labels"])
+        np.testing.assert_array_equal(a_new["labels"], rec.arrays()["labels"])
+        self.assertEqual(HA.detection_summary(a_old)["label_role_disagree_hands"], 0)
+
     def test_load_rejects_other_format(self):
         with tempfile.TemporaryDirectory() as d:
             base = Path(d) / "x"

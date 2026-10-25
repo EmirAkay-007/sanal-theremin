@@ -9,8 +9,9 @@ to_px() multiplies x by the width and y by the height.
 
 The image the landmarks come from is the mirrored (selfie) view: the camera
 frame is flipped horizontally before inference (docs/plan-faz2.md). In that
-view the user's right hand appears in the right half, and MediaPipe's
-handedness label, which assumes a mirrored input, names it "Right".
+view the user's right hand appears in the right half. The labels here are
+the user's hands: mediapipe 1.1.0 names a mirrored right hand "Left", and
+theremin.tracking swaps it back (MIRRORED_LABELS_SWAPPED, session O1).
 
 Features (docs/arge.md, section 5):
   palm centre   mean of the wrist (0) and the four finger MCP joints
@@ -69,7 +70,7 @@ ROLE_PITCH = 1
 ROLE_VOLUME = 2
 ROLE_NAMES = {ROLE_NONE: "-", ROLE_PITCH: "PITCH", ROLE_VOLUME: "VOLUME"}
 
-# MediaPipe handedness as a small integer for the record (-1 = no hand).
+# Handedness (the user's hand) as a small integer for the record (-1 = no hand).
 LABEL_LEFT = 0
 LABEL_RIGHT = 1
 LABEL_NONE = -1

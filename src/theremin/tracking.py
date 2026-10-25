@@ -20,8 +20,11 @@ and only one hand in view the detector therefore runs on every frame. There
 is no landmark smoothing in the graph, so the jitter we measure is the
 model's own. IMAGE mode never tracks (detector on every frame).
 
+Handedness: see MIRRORED_LABELS_SWAPPED. HandResult.labels are the user's
+hands, not MediaPipe's raw labels.
+
 Timestamps: VIDEO and LIVE_STREAM need strictly increasing integer
-milliseconds. TimestampMapper turns the frame's perf_counter grab time into
+milliseconds. TimestampMapper turns the frame's perf_counter arrival time into
 ms since the start and bumps a repeated value by 1 ms (counted; at 30 fps
 with duplicate frames skipped this should never happen).
 
@@ -42,6 +45,21 @@ from theremin import features, model
 
 RUNNING_MODES = ("video", "live_stream", "image")
 MAX_HANDS = 2
+
+# The MediaPipe documentation says the handedness classifier assumes a
+# mirrored (selfie) input, so a mirrored frame should come back with the
+# user's real hand. mediapipe 1.1.0 does not do that. Session O1
+# (2026-10-25, Windows, mirrored 640x480 frames): the user's right hand
+# (right half, PITCH) was labelled "Left" (score 0.87) and the left hand
+# "Right" (0.98); label and role disagreed for 6089 of 6109 hands. The
+# cloud check agrees: mediapipe-assets right_hands.jpg reads "Right" as
+# is and "Left" mirrored. The model names the hand as it looks in the
+# image it gets, so on a mirrored frame the label is swapped back here.
+# Check again after a mediapipe upgrade (O1 summary: label != role).
+MIRRORED_LABELS_SWAPPED = True
+# Stored in the record's meta: labels are the user's hands. Records
+# without it hold MediaPipe's raw labels (handrec.load converts them).
+LABEL_CONVENTION = "user-hand"
 
 
 class TrackerConfig(NamedTuple):
@@ -87,15 +105,30 @@ def empty_result() -> HandResult:
                       np.full(MAX_HANDS, np.nan, np.float32))
 
 
-def result_to_arrays(result) -> HandResult:
-    """mediapipe HandLandmarkerResult (or any object with the same fields) -> HandResult."""
+def swap_label(code: int) -> int:
+    """Left <-> Right; no hand stays no hand."""
+    return {features.LABEL_LEFT: features.LABEL_RIGHT,
+            features.LABEL_RIGHT: features.LABEL_LEFT}.get(int(code), features.LABEL_NONE)
+
+
+def swaps_labels(mirror: bool) -> bool:
+    """Whether MediaPipe's label must be swapped to name the user's hand."""
+    return bool(mirror) and MIRRORED_LABELS_SWAPPED
+
+
+def result_to_arrays(result, swap: bool = False) -> HandResult:
+    """mediapipe HandLandmarkerResult (or any object with the same fields) -> HandResult.
+
+    swap: Left <-> Right (mirrored input, see MIRRORED_LABELS_SWAPPED).
+    """
     out = empty_result()
     hands = list(result.hand_landmarks)[:MAX_HANDS]
     for i, hand in enumerate(hands):
         out.landmarks[i] = [(p.x, p.y, p.z) for p in hand]
         cats = result.handedness[i] if i < len(result.handedness) else []
         if cats:
-            out.labels[i] = features.label_code(cats[0].category_name)
+            code = features.label_code(cats[0].category_name)
+            out.labels[i] = swap_label(code) if swap else code
             out.scores[i] = cats[0].score
     return out._replace(n=len(hands))
 
@@ -124,6 +157,7 @@ class HandTracker:
 
         self.mp = mp
         self.config = config
+        self.swap = swaps_labels(config.mirror)
         self.mediapipe_version = getattr(mp, "__version__", "?")
         mode = {"video": vision.RunningMode.VIDEO, "live_stream": vision.RunningMode.LIVE_STREAM,
                 "image": vision.RunningMode.IMAGE}[config.running_mode]
@@ -143,7 +177,8 @@ class HandTracker:
 
     def info(self) -> dict:
         return {"mediapipe": self.mediapipe_version, "model_sha256": self.model_sha256,
-                "delegate": "CPU", **self.config._asdict()}
+                "delegate": "CPU", "labels": LABEL_CONVENTION, "labels_swapped": self.swap,
+                **self.config._asdict()}
 
     def _image(self, rgb: np.ndarray):
         return self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
@@ -152,9 +187,9 @@ class HandTracker:
         """VIDEO or IMAGE mode: run synchronously on this thread."""
         img = self._image(rgb)
         if self.config.running_mode == "video":
-            return result_to_arrays(self._landmarker.detect_for_video(img, timestamp_ms))
+            return result_to_arrays(self._landmarker.detect_for_video(img, timestamp_ms), self.swap)
         if self.config.running_mode == "image":
-            return result_to_arrays(self._landmarker.detect(img))
+            return result_to_arrays(self._landmarker.detect(img), self.swap)
         raise RuntimeError("detect() is for video / image mode; use submit() in live_stream mode")
 
     def submit(self, rgb: np.ndarray, timestamp_ms: int) -> None:
@@ -162,7 +197,8 @@ class HandTracker:
         self._landmarker.detect_async(self._image(rgb), timestamp_ms)
 
     def _on_async(self, result, _image, timestamp_ms: int) -> None:
-        self._async.append((int(timestamp_ms), result_to_arrays(result), time.perf_counter()))
+        self._async.append((int(timestamp_ms), result_to_arrays(result, self.swap),
+                            time.perf_counter()))
 
     def take_async(self) -> list[tuple[int, HandResult, float]]:
         """LIVE_STREAM results received so far: [(timestamp_ms, result, t_callback)]."""
