@@ -551,6 +551,8 @@ def reanalyze(patterns: list[str]) -> int:
         print(f"\n=== {path} ({meta.get('label', '?')}, {meta.get('stamp', '?')}, tool {meta.get('tool', '?')})")
         if meta.get("frames_saved"):
             print("  This run saved frames: its timing is not a measurement.")
+        if meta.get("labels_converted"):
+            print(f"  Older record: {meta['labels_converted']}.")
         print(hand_analysis.format_summary(summary, meta))
     return status
 

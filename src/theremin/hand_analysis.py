@@ -209,8 +209,8 @@ def format_summary(s: dict, meta: dict) -> str:
                  f"{camera.RETRIEVE_MEANING.get(backend, 'retrieve')}")
     for key, name in (("retrieve", "retrieve()"), ("wait", "wait in slot"), ("prepare", "mirror + RGB"),
                       ("inference", "inference"),
-                      ("features", "features"), ("frame_to_result", "frame -> result"),
-                      ("frame_to_shown", "frame -> shown")):
+                      ("features", "features"), ("frame_to_result", "frame->result"),
+                      ("frame_to_shown", "frame->shown")):
         lines.append(f"  {name:<14}: {_d(t[key])}")
     for k in (0, 1, 2):
         dk = t["inference_by_hands"][k]
