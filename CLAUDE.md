@@ -85,7 +85,8 @@ src/theremin/
   camera.py             Phase 2: camera thread (DSHOW / V4L2, Phase 0 settings order),
                         newest frame, per-frame timestamps (arrival: t_ready on DSHOW,
                         t_grab on V4L2 / MSMF), duplicates, unique-fps
-                        warning (< 25 fps or p50 > 40 ms), brightness, settings readout
+                        warning (< 25 fps or p50 > 40 ms), brightness, settings readout,
+                        DSHOW exposure set / restore (log2 s)
   tracking.py           HandLandmarker (Tasks API, VIDEO, CPU, 2 hands), monotonic ms
                         timestamps, results as fixed arrays, mirrored labels swapped to the
                         user's hand (O1); mediapipe imported lazily
@@ -95,7 +96,15 @@ src/theremin/
   model.py              model URL (versioned), SHA-256, download (size check, retries,
                         Range resume), verify
   handrec.py            per-frame raw record (.npz/.json) written by three threads
-  hand_analysis.py      summary: camera, stage times, detection, GIL pulse
+  hand_analysis.py      summary: camera (validity, interval steps, brightness spectrum),
+                        stage times, detection, UI stalls, GIL pulse (tails), run comparison
+                        (rules c / d on a1), scenario f audio callbacks next to inference
+  scenario.py           Phase 2 B: guided stages (still a0-aB, vibrato b, compare,
+                        loss e1-e5 with cues), Runner driven by the UI clock (S starts,
+                        P holds and repeats; boundaries at planned times)
+  jitter.py             sigma_hf, Welch spectrum, cents, still / vibrato summaries, H1-H5
+  handloss.py           scenario e: losses (<= / > 100 ms), label / half mismatch,
+                        role switches and label flips by palm continuity, e4 IN delays, H7
   gilpulse.py           1 ms pulse thread: does inference hold the GIL? (on / off / ab)
 tools/                  one file each, argparse. Phase 0 measurement tools do not
                         import src/theremin; Phase 1+ tools do.
@@ -117,7 +126,9 @@ tools/                  one file each, argparse. Phase 0 measurement tools do no
                         counter, closing summary, session .npz/.json
   hand_probe.py         Phase 2: live hand tracking with overlay, stage times, closing
                         summary, raw record (data/faz2/), --save-frames,
-                        --replay-frames (video / live_stream / image), --reanalyze
+                        --replay-frames (video / live_stream / image), --reanalyze;
+                        B: --scenario, --exposure (DSHOW, restored on exit),
+                        --audio-device (silent Phase 1 AudioEngine), --compare
 tests/                  unittest, hardware-free (python -m unittest discover -s tests)
 docs/                   design documents (Turkish); faz0.md = Phase 0 run guide
 ```
@@ -175,6 +186,8 @@ python scripts\fetch_model.py                            # once
 python -u tools\hand_probe.py                             # 120 s, q / Esc quits
 python -u tools\hand_probe.py --duration 120 --gil-pulse ab --label o1-free
 python tools\hand_probe.py --reanalyze data\faz2\hands_*.npz   # no camera
+python -u tools\hand_probe.py --scenario still                  # B: guided stages, S starts
+python tools\hand_probe.py --compare data\faz2\hands_o3-c-640_*.npz data\faz2\hands_o3-c-720_*.npz
 ```
 
 Phase 1 C mouse theremin (Windows, sound card; guide and ear tests in

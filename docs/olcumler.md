@@ -443,6 +443,7 @@ Plan: [plan-faz2.md](plan-faz2.md); rehber: [faz2.md](faz2.md). Geçerlilik: ça
 | Oturum | Tarih | Lamba tipi | Power Line Frequency | Kapak üst kenarı (cm) | Kamera–el (cm) | Referans el büyüklüğü (px) | Parlaklık ort. | Not |
 |---|---|---|---|---|---|---|---|---|
 | O1 | 2026-10-25 | LED | 60 Hz (şebeke 50 Hz) | ~27 (masadan) | 55–60 (yüz–kamera 45–50) | yok (yazıcı yok) | 91,2 | koyu üst; ölçekleme %125; sürücü: Backlight Comp 3, Exposure −6 (Auto), Gain 1, White Balance 4600 (Auto). Şablonda boş: prizde, güç modu, perde, tavan ışığı, yerleşim işaretlendi |
+| O2 | 2026-10-25 ~22:00 | LED | 60 Hz | – | 55–60 | yok (sabitleyecek bir şey yok); anlık sağ el 77 px | – | ölçekleme %125; Low Light Compensation kapalı; yerleşim işaretlere göre; iki el çalma konumunda unique ≥ 28 fps, CAMERA SLOW yok; testler OK; `o2-ref` kaydı Emir'in kendi eliyle, referans değil; pencereye tıklanmadı (UI donması 0). Şablonda boş: prizde, güç modu, perde, tavan ışığı, üst rengi, P ile tekrarlanan aşamalar, masaya / laptopa dokunma, vibrato biçimi ve genişliği |
 
 ### O1 — kurulum, serbest çalıştırma, GIL nabzı (`tools/hand_probe.py`, PR A)
 
@@ -453,15 +454,37 @@ Emir, 2026-10-25. Kayıt `hands_o1-free_20261025-191735` (120 s, `--gil-pulse ab
 - **Çıkarım:** p50 14,43 / p95 16,63 / max 31,49 ms. El sayısına göre: 1 el 16,01, 2 el 14,24, 0 el 9,03 ms (n 7). Atlanan kare 0, zaman damgası düzeltmesi 0.
 - **Tespit:** 0 el %0,2, 1 el %29,3, 2 el %70,5.
 - **GIL nabzı:** çıkarım içinde gecikme p50 0,62 / max 8,04 ms, dışında p50 0,61 / max 4,19 ms → **H8'in nabız kısmı desteklendi** (f kısmı O4'te). Nabız açık / kapalı çıkarım 14,54 / 14,34 ms: nabzın maliyeti ~0,2 ms.
-- **Aşama süreleri — eski araçta yanlış adlandırılmış:** "decode" p50 31,76 / p95 48,13 ms kare aralığına eşit; DSHOW'da `grab()` beklemiyor, `retrieve()` bir sonraki kareyi bekliyor (OpenCV 5 `cap_dshow.cpp`, [plan-faz2.md](plan-faz2.md) Bölüm 2). Bu yüzden "grab → result" p50 47,07 ve "grab → shown" p50 55,42 ms bu bekleyişi de içeriyor. Düzeltilmiş kare → sonuç / kare → gösterim: aynı kaydın `--reanalyze` çıktısından (Emir dolduracak): kare → sonuç p50 … / p95 … ms, kare → gösterim p50 … / p95 … ms.
-- **Etiket:** aynalanmış karede ters. Sağ el (sağ yarı, PITCH) "Left" 0,87, sol el "Right" 0,98; etiket ≠ rol 6109 elin 6089'unda. Belgelerdeki "aynalanmış giriş" varsayımı mediapipe 1.1.0'da geçerli değil ([kararlar.md](kararlar.md) S2 notu). Etiket çevrildikten sonra gerçek ters dönme sayısı: `--reanalyze` çıktısından (Emir dolduracak): … / … el.
+- **Aşama süreleri — eski araçta yanlış adlandırılmış:** "decode" p50 31,76 / p95 48,13 ms kare aralığına eşit; DSHOW'da `grab()` beklemiyor, `retrieve()` bir sonraki kareyi bekliyor (OpenCV 5 `cap_dshow.cpp`, [plan-faz2.md](plan-faz2.md) Bölüm 2). Bu yüzden "grab → result" p50 47,07 ve "grab → shown" p50 55,42 ms bu bekleyişi de içeriyor. Düzeltilmiş (aynı kaydın `--reanalyze` çıktısı, araç faz2-a-2): **kare → sonuç p50 15,01 / p95 17,30 ms, kare → gösterim p50 23,39 ms.**
+- **Etiket:** aynalanmış karede ters. Sağ el (sağ yarı, PITCH) "Left" 0,87, sol el "Right" 0,98; etiket ≠ rol 6109 elin 6089'unda. Belgelerdeki "aynalanmış giriş" varsayımı mediapipe 1.1.0'da geçerli değil ([kararlar.md](kararlar.md) S2 notu). Etiket çevrildikten sonra (`--reanalyze`): **etiket ≠ rol 20 / 6109 el (%0,3).**
+- **Canlı kontrol `o1-check` (60 s, araç faz2-a-2, etiket düzeltmesinden sonra):** etiket doğru (sağ el PITCH "Right", sol el VOLUME "Left"); kare → sonuç p50 16,35 ms; etiket ≠ rol 10 / 2409 el. Kare → gösterim yalnız 1582 / 1795 karede var; Emir'in tahmini: pencereye tıklama / tutma anları (Windows pencere taşınırken UI thread'i durur). B'de UI donması kayda eklendi.
 - **Göz kontrolü:** pencere sığıyor; iskeletler ellerin üstünde; sağ el PITCH, sol el VOLUME.
 - **Anlık el büyüklüğü** (referans konum değil): sağ 77,9 px, sol 83,7 px.
 - **Sabit referans:** yazıcı yok, henüz yok. Emir O2'den önce eldiven deneyecek; olmazsa referanssız devam.
 - **Model indirme:** ilk indirme 7 429 728 / 7 819 105 baytta koptu (IncompleteRead) ve araç bunu "hash mismatch" diye bildirdi (düzeltildi, [kararlar.md](kararlar.md) D3). Dosya `curl.exe -C -` ile alındı, hash doğru.
 - **MediaPipe uyarısı** `landmark_projection_calculator.cc:81 Using NORM_RECT without IMAGE_DIMENSIONS …`: kaynaktan incelendi, zararsız (ROI pikselde kare; [plan-faz2.md](plan-faz2.md) Bölüm 2).
 
-Sonraki ölçümler (O2–O4, PR B): avuç merkezi ve tek nokta titremesi ayrı ayrı, el büyüklüğü, vibrato, 720p, pozlama, el kaybı ve etiket, sessiz ses motoruyla LOST.
+### O2 — sabit el ve vibrato (`--scenario still --stages a1,a2,aB`, `--scenario vibrato`, PR B)
+
+Emir, 2026-10-25. Sabit referans yok (a0 yok). İki çalıştırma da **geçerli (S9)**: benzersiz 29,91 fps, uyarı 0 s, UI donması 0. Cent: 400 / 320 px bölge (9 / 11,25 cent/px). σ_hf = 1 s kayan ortalama çıkarıldıktan sonraki σ; "raw" = doğrusal eğilim çıkarılmış ham σ; yayılım = (en çok − en az) / ortalama, 3 tekrar.
+
+| Ölçü | a1 (dirsek masada) | a2 (çalma duruşu) |
+|---|---|---|
+| avuç x σ_hf (px) | 0,23 (yayılım %12) | 0,27 (0,20 … 0,33, yayılım %45) |
+| avuç x σ_hf (cent, 400 / 320 px) | 2,1 / 2,6 | 2,5 / 3,1 |
+| avuç x raw σ (px) | 0,66 | 1,17 (~10 cent; < 1 Hz kayma) |
+| tek nokta / avuç (a1 / a2): 9 | 1,00 | 0,99 |
+| 0 (bilek) | 2,05 | 1,83 |
+| 8 (işaret parmağı ucu) | 1,29 | 1,30 |
+
+- **El büyüklüğü (a2):** σ_hf 0,53 px = %0,66 = 15,8 cent (aB aralığı p5 45,1 / p95 166,0 px).
+- **8–12 Hz rms, avuç x:** 0,08–0,09 px.
+- **Vibrato (3 tur):** tepe 5,75 / 6,00 / 5,75 Hz; genlik A 47,2 / 43,0 / 29,2 cent; steady kısmına göre +34,3 / +31,6 / +29,5 dB; 9 / avuç 1,09–1,13.
+- **Süreler:** çıkarım (2 el) p50 15,87 ms (still), 14,27 ms (vibrato); kare → sonuç p50 16,47 / 14,88 ms.
+- **GIL nabzı (açık, ses yok):** gecikme p50 0,61 ms çıkarım içinde ve dışında; max çıkarım içinde 19,29 ms, dışında 9,17 ms (still); vibrato'da 11,83 / 8,26 ms. Ses tamponu ~22 ms (Faz 0, shared 'low'): O4'teki f raporu ses callback gecikmesini aynı ayrımla (çıkarım içi / dışı) ve bu nabız rakamlarıyla yan yana gösterir.
+- **Hipotezler** (Emir'in değerlendirmesi, [kararlar.md](kararlar.md) "O2 sonuçları"): H1 sayısal olarak evet, yorumu sınırlı; H2 ölçülemedi; H3 evet; H4 evet; H5 evet.
+- **Yavaş kayma** (raw ≈ 10 cent) elin doğal hareketi; Faz 4 filtresinin hedefi > 1 Hz titreme, bu kayma değil.
+
+Sonraki ölçümler (O3–O4, PR B): 720p, pozlama, Power Line 60 / 50 Hz, el kaybı ve etiket, sessiz ses motoruyla LOST.
 
 ## Ubuntu 24.04 karşılaştırması
 

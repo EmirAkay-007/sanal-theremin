@@ -107,6 +107,52 @@ class ArgsTest(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     hp.parse_args(bad)
 
+    def test_scenario_options(self):
+        a = hp.parse_args(["--scenario", "still", "--stages", "a1,a2,aB"])
+        self.assertEqual(a.label, "still")
+        self.assertEqual([st.kind for st in a.stage_list], ["a1"] * 3 + ["a2"] * 3 + ["aB"])
+        a = hp.parse_args(["--scenario", "vibrato", "--reps", "2", "--label", "o2-b"])
+        self.assertEqual(len(a.stage_list), 4)
+        self.assertEqual(a.label, "o2-b")
+        self.assertIsNone(hp.parse_args([]).stage_list)
+        self.assertEqual(hp.parse_args([]).label, "free")
+        with contextlib.redirect_stderr(io.StringIO()):
+            for bad in (["--stages", "a1"], ["--scenario", "still", "--stages", "vib"],
+                        ["--scenario", "vibrato", "--stages", "vib"], ["--scenario", "still", "--reps", "0"]):
+                with self.assertRaises(SystemExit):
+                    hp.parse_args(bad)
+
+    def test_measurement_options(self):
+        a = hp.parse_args(["--scenario", "compare", "--stages", "a0,a2", "--reps", "2", "--exposure", "-6"])
+        self.assertEqual([st.name for st in a.stage_list], ["a0.1", "a2.1", "a2.2"])
+        self.assertEqual((a.exposure, a.restore_exposure), (-6, "auto"))
+        self.assertEqual(hp.parse_args(["--exposure", "auto"]).exposure, "auto")
+        self.assertEqual([st.kind for st in hp.parse_args(["--scenario", "loss"]).stage_list],
+                         ["e1", "e2", "e3", "e4", "e5"])
+        # The GIL pulse competes with the audio callback: off by default in f, on otherwise.
+        self.assertEqual(hp.parse_args(["--audio-device", "15"]).gil_pulse, "off")
+        self.assertEqual(hp.parse_args([]).gil_pulse, "on")
+        self.assertEqual(hp.parse_args(["--audio-device", "15", "--gil-pulse", "ab"]).gil_pulse, "ab")
+        a = hp.parse_args(["--audio-device", "15", "--pulse-reference", "data/faz2/hands_o2-still_*.npz"])
+        self.assertEqual(a.pulse_reference, "data/faz2/hands_o2-still_*.npz")
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(hp.load_pulse_reference(str(Path(d) / "none_*.npz")))
+        with contextlib.redirect_stderr(io.StringIO()):
+            for bad in (["--exposure", "-14"], ["--exposure", "1"], ["--exposure", "fast"],
+                        ["--scenario", "loss", "--stages", "a2"]):
+                with self.assertRaises(SystemExit):
+                    hp.parse_args(bad)
+
+    def test_silent_audio_starts_at_amplitude_zero_and_saves_the_phase1_report(self):
+        audio = hp.SilentAudio(15)                 # not started: no sound card here
+        self.assertEqual(audio.engine.params.amp, 0.0)
+        self.assertEqual(audio.switch_ms, 1.0)
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+            doc = audio.report("o4-f", "20261025-000000", Path(d))
+            self.assertTrue(Path(doc["file"] + ".npz").exists())
+        self.assertIn("[hands-o4-f]", out.getvalue())
+        self.assertIn("mandatory_lost_blocks", doc["verdicts"])
+
     def test_module_import_does_not_load_cv2_or_mediapipe(self):
         code = (
             "import importlib.util, sys\n"
@@ -195,6 +241,31 @@ class DrawTest(unittest.TestCase):
         p.frame(self.live()._replace(view=np.zeros((720, 1280, 3), np.uint8)))
         self.assertLessEqual(p.canvas.shape[1], 1536 - 40)
         self.assertEqual(hp.display_scale((640, 480), None), 1.0)
+
+    def test_scenario_banner_states(self):
+        from theremin import scenario as S
+        cam = C.CameraSource(PacedCapture(0), None)
+        stages = S.build("still", ("a2",), reps=1)
+        r = S.Runner(stages)
+        p = hp.Painter(cv2, (640, 480), 1.0)
+        texts = []
+        for t, act in ((0.0, None), (1.0, "start"), (7.0, None), (8.0, "hold"), (40.0, None)):
+            if act == "start":
+                r.start(t)
+            elif act == "hold":
+                r.toggle_hold(t)
+            big, small = hp.scenario_banner(r.update(t), len(stages), 5.0, cam, 60)
+            p.banner(big, small)
+            texts.append(big[0])
+            for line, _ in small:
+                line.encode("ascii")
+                self.assertLessEqual(len(line), 60)
+        self.assertEqual(texts[0], "Press S to start")
+        self.assertTrue(texts[1].startswith("GET READY  a2.1"))
+        self.assertTrue(texts[2].startswith("a2.1  "))
+        self.assertTrue(texts[3].startswith("HOLD"))
+        self.assertEqual(hp.scenario_banner(None, 1, 0.0, cam, 60), (None, []))
+        self.assertEqual(hp.scenario_banner(r.update(0.0), 1, -1.0, cam, 60)[0][0], "HOLD  next a2.1")
 
     def test_panel_shows_camera_warning(self):
         cam = C.CameraSource(PacedCapture(0), None)

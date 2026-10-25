@@ -294,6 +294,48 @@ class CameraSource(threading.Thread):
                                     f"unique {fps:.1f} fps, p50 {p50:.1f} ms")
 
 
+# Exposure (Phase 2 B, scenario d; OpenCV 5 cap_dshow.cpp). DSHOW maps
+# CAP_PROP_EXPOSURE to IAMCameraControl CameraControl_Exposure, whose unit is
+# log2 seconds (-6 = 15.6 ms, -7 = 7.8 ms). Setting CAP_PROP_AUTO_EXPOSURE to
+# 1 sets the Auto flag with the driver's default value, 0 the Manual flag
+# with the current value; CAP_PROP_EXPOSURE then sets the value. Reading
+# CAP_PROP_AUTO_EXPOSURE is not implemented by DSHOW (getProperty has no case
+# for it: CAP_PROP_UNKNOWN), so whether the driver was on Auto cannot be read
+# here: the driver dialog showed Auto in session O1, and the restore mode is
+# an option (auto by default). V4L2 uses other AUTO_EXPOSURE values: Phase 3.
+EXPOSURE_BACKENDS = ("dshow",)
+
+
+def exposure_ms(log2_s: float) -> float:
+    return 1000.0 * 2.0 ** log2_s
+
+
+def set_exposure(cv2, cap, backend: str, value) -> dict:
+    """value: "auto" or a DSHOW exposure (log2 s, e.g. -6). Returns what was set and read back."""
+    if backend not in EXPOSURE_BACKENDS:
+        raise ValueError(f"exposure control is implemented for {EXPOSURE_BACKENDS} only (V4L2: Phase 3)")
+    out = {"requested": value}
+    if value == "auto":
+        out["set_auto"] = bool(cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1))
+    else:
+        out["set_manual"] = bool(cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0))
+        out["set_value"] = bool(cap.set(cv2.CAP_PROP_EXPOSURE, float(value)))
+    out["exposure_read"] = float(cap.get(cv2.CAP_PROP_EXPOSURE))
+    return out
+
+
+def restore_exposure(cv2, cap, backend: str, mode: str, value_before: float) -> dict:
+    """mode "auto": Auto flag (driver default value); "manual": value_before with the Manual flag."""
+    if backend not in EXPOSURE_BACKENDS:
+        return {"restored": False}
+    if mode == "auto":
+        ok = bool(cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1))
+    else:
+        ok = bool(cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0)) and bool(cap.set(cv2.CAP_PROP_EXPOSURE, value_before))
+    return {"restored": ok, "mode": mode, "value_before": value_before,
+            "exposure_read": float(cap.get(cv2.CAP_PROP_EXPOSURE))}
+
+
 def warning_text(fps: float, p50_ms: float) -> str:
     """On-screen warning, English and ASCII (cv2.putText)."""
     return (f"CAMERA SLOW: {fps:.1f} fps, p50 {p50_ms:.0f} ms - "
