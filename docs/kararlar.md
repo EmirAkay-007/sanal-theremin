@@ -194,3 +194,12 @@ Kaynak: Emir'in Oturum 2 sonuçları ve istekleri (2026-10-25). Ölçümler: [ol
 | - | Kayıp blok eşiği | **3 değişmiyor**; taban yönteminin gerçek verideki gürültüsü ölçülünce konuşulacak. |
 | - | Değişikliğin kapsamı | **Yalnız analiz** (`stats.count_blocks`, rapor). Ses motoru ve kayıt biçimi aynı; kayıtlı `.npz`'ler `--reanalyze` ile yeniden hesaplanır (B'nin 5, C'nin tüm dosyaları). B'nin sonuçları değişirse [olcumler.md](olcumler.md)'de eski değerler silinmez, yenisi yanına yazılır. |
 
+## 2026-10-25 — Taban yöntemiyle yeniden analiz
+
+Kaynak: Emir'in `--reanalyze` sonuçları ve değerlendirmesi (2026-10-25, `data\faz1\reanalyze2.txt`; B'nin 5, C'nin 7 dosyası). Ölçümler: [olcumler.md](olcumler.md) "Taban yöntemiyle yeniden analiz".
+
+| # | Konu | Karar |
+|---|---|---|
+| - | LOST taban yöntemi | **Gerçek veride doğrulandı.** Olaysız 8 çalıştırmada −0,0 … +0,4 blok (eski sayım −1,7 … +0,5). H4 doğrulandı: çapa tabanının 1,4–2,5 blok (ort. ~2,1), son callback ~0,8 blok üstünde; farkları ≈ −1,3 = eski sayımın ortalama kayması. H1, H2 (`end of run` −0,05 … +0,22 blok) ve H3 (`intervals < 1 ms` payı B ve C'de aynı, %46,5–46,8) reddedildi. Not: sentetik model (`callback_model`) patlama düzenini eksik temsil ediyor (çapa modelde ~1,2, gerçekte ~2,1 blok üstünde); `--bias-check` yöntemin mekaniği için, gerçek gürültü ölçümden. |
+| - | Faz 1-B kararları | **Değişmiyor.** idle/cpu PASS; gil 5 / 1 / 0,5 ms FAIL. gil 1 ms taban yöntemiyle 7,1 blok (eski 5,7); bilinen risk olarak kabulü aynı. |
+| - | Küçük yükselme listesi (0,3–0,9 blok) | **Yalnız tanı, kararlarda kullanılmaz.** Gerekçe: gil 1 ms'de 25 yükselme, toplam 9,0 blok, ama LOST − olay toplamı yalnız 3,7 ve hiçbiri > 20 ms aralığın yanında değil; liste gürültü içeriyor. |
