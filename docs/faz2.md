@@ -385,15 +385,16 @@ Ayrıca: `data\faz2\o2.txt` ve `data\faz2\hands_o2-ref_*.json`, `hands_still_*.j
 
 ## 5. Oturum 3 (O3, PR B): çözünürlük, pozlama, Power Line, toplam ~60 dk
 
-Ne ölçüyoruz ([plan-faz2.md](plan-faz2.md) Bölüm 8 c ve d): 640×480 ile 1280×720'nin titreme ve süre farkı (kural c); otomatik ile sabit kısa pozlamanın (−6 ≈ 15,6 ms, −7 ≈ 7,8 ms) fps, tespit ve titreme farkı (kural d, H6); sürücüdeki Power Line Frequency 60 / 50 Hz'in fps basamaklarına ve parlaklık titremesine etkisi (H9, H10). Ses yok.
+Ne ölçüyoruz ([plan-faz2.md](plan-faz2.md) Bölüm 8 c ve d): 640×480 ile 1280×720'nin fps, süre, tespit ve titreme farkı (kural c); otomatik ile sabit kısa pozlamanın (−6 ≈ 15,6 ms, −7 ≈ 7,8 ms) fps, tespit ve titreme farkı (kural d, H6); sürücüdeki Power Line Frequency 60 / 50 Hz'in fps basamaklarına ve parlaklık titremesine etkisi (H9, H10). Ses yok.
 
-Her çalıştırma tek bir ayarla yapılır, karşılaştırmayı `--compare` kayıtlardan çıkarır (kamera açık kalmaz, ölçüm tekrarlanmaz). `--scenario compare` = a0 1 × 30 s, a2 3 × 30 s, b 1 tur (10 s vib + 10 s steady); S / P tuşları ve şerit O2'deki gibi (4.4). İki el kadrajda, a0'da referans eldiven (4.3).
+Her çalıştırma tek bir ayarla yapılır, karşılaştırmayı `--compare` kayıtlardan çıkarır (kamera açık kalmaz, ölçüm tekrarlanmaz). `--scenario compare` = a1 3 × 30 s, a2 3 × 30 s, aB 10 s, b 1 tur (10 s vib + 10 s steady), ~5 dk; S / P tuşları, şerit ve aşamalar O2'deki gibi (4.4, 4.5). Referans yok (O2), a0 yok.
+
+**O2'den sonra değişen (onayını bekliyor, [kararlar.md](kararlar.md) O2-2, O2-3):** kurallar a2'ye değil **a1'e** dayanıyor (O2'de tekrarlar arası yayılım a1 %12, a2 %45; a2 raporlanır, kurala girmez). Kural c önce şartlara bakar (fps, gecikme, tespit), sonra titreme kazancına. a1'in yayılımı her çalıştırmada yeniden ölçülür; > %20 ise kural `-` verir.
 
 ### 5.1 Hazırlık (~8 dk)
 
 1. 4.1'deki gibi dalı güncelle, testleri çalıştır (`OK`; yeni: `test_handloss`), UTF-8 satırlarını gir.
 2. Ortamı işaretlere göre kur (4.2: yerleşim, ışık, açık renk üst, Low Light Compensation kapalı, **Power Line Frequency 60 Hz**).
-3. Eldiveni çalma konumuna hazırla (4.3); `PITCH present` ≥ %95 değilse aşağıdaki komutlara `--stages a2,b` ekle (a0 yok).
 
 Bütün çıktılar `data\faz2\o3.txt`'ye: her komutun sonuna `| Tee-Object -Append data\faz2\o3.txt`.
 
@@ -404,7 +405,7 @@ python -u tools\hand_probe.py --scenario compare --label o3-c-640 | Tee-Object -
 python -u tools\hand_probe.py --scenario compare --resolution 1280x720 --label o3-c-720 | Tee-Object -Append data\faz2\o3.txt
 ```
 
-Her biri ~4 dk. Yerleşim, ışık ve eldiven iki çalıştırmada aynı kalır (arada hiçbir şeye dokunma). 720p'de pencere ekrana sığacak şekilde küçültülür; özetin başında `requested MJPG 1280x720 30 -> … 1280x720 30` olmalı (Faz 0'da DSHOW 720p 29,9 fps verdi). `Press S to start` satırı kırmızı kalırsa (< 28 fps) bekleme, o fps'i yaz ve S'ye bas: kural c'nin fps şartı zaten bunu sorar.
+Her biri ~5 dk. Yerleşim ve ışık iki çalıştırmada aynı kalır (arada hiçbir şeye dokunma). 720p'de pencere ekrana sığacak şekilde küçültülür; özetin başında `requested MJPG 1280x720 30 -> … 1280x720 30` olmalı (Faz 0'da DSHOW 720p 29,9 fps verdi). `Press S to start` satırı kırmızı kalırsa (< 28 fps) bekleme, o fps'i yaz ve S'ye bas: kural c'nin fps şartı zaten bunu sorar.
 
 Karşılaştırma:
 
@@ -412,17 +413,22 @@ Karşılaştırma:
 python tools\hand_probe.py --compare data\faz2\hands_o3-c-640_*.npz data\faz2\hands_o3-c-720_*.npz | Tee-Object -Append data\faz2\o3.txt
 ```
 
-**Kural c (başlangıç önerisi):** `rule c (resolution): … -> yes` yalnız a2 titremesi (cent, 0,625 bölgesi) referansın ≤ 0,8 katı, benzersiz fps ≥ 28 ve kare → sonuç p50 farkı ≤ +5 ms ise. Cent satırları genişliğe göre ölçeklendiği için 640 ile 1280 doğrudan karşılaştırılır; `a2 palm x / width` aynı şeyi binde olarak gösterir. `a2 hand size / width` iki çözünürlükte görüş açısının (4:3 / 16:9) aynı mı olduğunu gösterir: farklıysa kamera 720p'de görüntüyü kırpıyor ya da genişletiyordur, yaz. Bu karşılaştırmada `rule d` satırına bakma.
+**Kural c (başlangıç önerisi, O2 sonrası metin):** üç satır.
+- `rule c conditions`: benzersiz fps ≥ 28, kare → sonuç p50 farkı ≤ +5 ms, tespit (a1 / a2 / aB en düşüğü) ≥ %99.
+- `rule c gain`: a1 titremesi (cent, 0,625 bölgesi) referansın ≤ 0,8 katı; yanında iki çalıştırmanın büyük yayılımı ve aB tespiti (erişim aralığı, uzak el).
+- `rule c (resolution)`: şartlar ve kazanç → `yes` (720p); şartlardan biri tutmazsa → `no` (640); şartlar tutup titreme kazancı yoksa ama aB tespiti yüksekse ya da yayılım > %20 ise → `-` (rakamlarla konuşulur).
+
+Cent satırları genişliğe göre ölçeklendiği için 640 ile 1280 doğrudan karşılaştırılır; `a1 palm x / width` aynı şeyi binde olarak gösterir. `a2 hand size / width` iki çözünürlükte görüş açısının (4:3 / 16:9) aynı mı olduğunu gösterir: farklıysa kamera 720p'de görüntüyü kırpıyor ya da genişletiyordur, yaz. Bu karşılaştırmada `rule d` satırına bakma.
 
 ### 5.3 Senaryo d: otomatik ve sabit pozlama (~15 dk)
 
-Otomatik pozlamanın referansı 5.2'deki `o3-c-640` (aynı oturum, aynı ayar): tekrar çalıştırmıyoruz. 5.2 ile 5.3 arasında ışık değiştiyse (bulut, tavan ışığı) önce bir otomatik çalıştırma ekle: `--scenario compare --stages a0,a2 --reps 2 --label o3-d-auto`.
+Otomatik pozlamanın referansı 5.2'deki `o3-c-640` (aynı oturum, aynı ayar): tekrar çalıştırmıyoruz. 5.2 ile 5.3 arasında ışık değiştiyse (bulut, tavan ışığı) önce bir otomatik çalıştırma ekle: `--scenario compare --stages a1,a2 --label o3-d-auto`.
 
-Sabit pozlamalar, her biri ~2,5 dk (a0 1 × 30 s, a2 2 × 30 s):
+Sabit pozlamalar, her biri ~4 dk (a1 3 × 30 s, a2 3 × 30 s):
 
 ```powershell
-python -u tools\hand_probe.py --scenario compare --stages a0,a2 --reps 2 --exposure -6 --label o3-d-m6 | Tee-Object -Append data\faz2\o3.txt
-python -u tools\hand_probe.py --scenario compare --stages a0,a2 --reps 2 --exposure -7 --label o3-d-m7 | Tee-Object -Append data\faz2\o3.txt
+python -u tools\hand_probe.py --scenario compare --stages a1,a2 --exposure -6 --label o3-d-m6 | Tee-Object -Append data\faz2\o3.txt
+python -u tools\hand_probe.py --scenario compare --stages a1,a2 --exposure -7 --label o3-d-m7 | Tee-Object -Append data\faz2\o3.txt
 ```
 
 Açılışta `Exposure -6 (15.6 ms): set {...}; restored to auto on exit` satırı: `set_manual` ve `set_value` `True`, `exposure_read` `-6` olmalı. Değilse sürücü ayarı kabul etmedi, o çalıştırmayı ölçüm sayma ve yaz. Kapanışta `exposure restored to auto: OK`. Sabit pozlamada görüntü koyulaşır (pozlama kısaldı); `Press S to start` kırmızıysa (< 28 fps) bekleme, S'ye bas (H6 tam bunu ölçüyor).
@@ -442,13 +448,13 @@ python tools\hand_probe.py --compare data\faz2\hands_o3-c-640_*.npz data\faz2\ha
 python tools\hand_probe.py --compare data\faz2\hands_o3-d-dark-auto_*.npz data\faz2\hands_o3-d-dark-m6_*.npz data\faz2\hands_o3-d-dark-m7_*.npz | Tee-Object -Append data\faz2\o3.txt
 ```
 
-**Kural d (başlangıç önerisi):** `rule d (exposure): … -> yes` yalnız a2 tespiti ≥ %99 ve a2 titremesi otomatiğin ≤ 1,2 katı ise (birinci karşılaştırma; `rule c` satırına bakma). **H6:** ikinci karşılaştırmada sabit pozlamaların `unique fps` satırı ≥ 28 mi. Şebeke titremesi: `brightness 8-12 Hz rms` satırı ve her özetteki `brightness sd … peak 2-15 Hz …` (100 Hz lamba 30 fps'te ~10 Hz'e katlanır); sabit pozlamada otomatikten yüksekse titreme landmark'lara da biniyor olabilir: o çalıştırmanın `Scenario stages` tablosundaki `8-12 Hz palm x` sütununa bak.
+**Kural d (başlangıç önerisi, O2 sonrası a1):** `rule d (exposure): … -> yes` yalnız tespit (a1 / a2 en düşüğü) ≥ %99 ve a1 titremesi otomatiğin ≤ 1,2 katı ise; a1 yayılımı > %20 ise `-` (birinci karşılaştırma; `rule c` satırlarına bakma). **H6:** ikinci karşılaştırmada sabit pozlamaların `unique fps` satırı ≥ 28 mi. Şebeke titremesi: `brightness 8-12 Hz rms` satırı ve her özetteki `brightness sd … peak 2-15 Hz …` (100 Hz lamba 30 fps'te ~10 Hz'e katlanır); sabit pozlamada otomatikten yüksekse titreme landmark'lara da biniyor olabilir: o çalıştırmanın `Scenario stages` tablosundaki `8-12 Hz palm x` sütununa bak.
 
 **Pozlama hangi ayarda kalıyor:** DSHOW'da otomatik pozlama bayrağı okunamıyor (OpenCV bu özelliği DSHOW'da okumuyor), bu yüzden araç çıkışta **Auto**'ya döndürür (O1'de sürücü penceresi Auto gösterdi). Sürücün Auto değil de elle bir değerdeydiyse `--restore-exposure manual` başlangıçta okunan değere geri koyar. 5.5'te sürücü penceresinden kontrol ediyoruz.
 
 ### 5.4 Power Line Frequency 60 ve 50 Hz (~15 dk)
 
-Otomatik pozlama, 640×480. 60 Hz'in a2'si `o3-c-640`'tan, koyu sahnesi `o3-d-dark-auto`'dan gelir; yalnız aydınlık sahne eklenir:
+Otomatik pozlama, 640×480. 60 Hz'in a1'i `o3-c-640`'tan, koyu sahnesi `o3-d-dark-auto`'dan gelir; yalnız aydınlık sahne eklenir:
 
 ```powershell
 python -u tools\hand_probe.py --duration 30 --label o3-pl60-bright | Tee-Object -Append data\faz2\o3.txt
@@ -459,17 +465,17 @@ python -u tools\hand_probe.py --duration 30 --label o3-pl60-bright | Tee-Object 
 ```powershell
 python -u tools\hand_probe.py --duration 30 --label o3-pl50-bright | Tee-Object -Append data\faz2\o3.txt
 python -u tools\hand_probe.py --duration 30 --label o3-pl50-dark | Tee-Object -Append data\faz2\o3.txt
-python -u tools\hand_probe.py --scenario compare --stages a2 --reps 1 --label o3-pl50-a2 | Tee-Object -Append data\faz2\o3.txt
+python -u tools\hand_probe.py --scenario compare --stages a1 --reps 1 --label o3-pl50-a1 | Tee-Object -Append data\faz2\o3.txt
 ```
 
-`o3-pl50-dark`: masa lambası kapalı, 5.3'teki koyu sahneyle aynı. a2 tek aşama: S, 5 s sayım, 30 s sağ el çalma duruşunda sabit.
+`o3-pl50-dark`: masa lambası kapalı, 5.3'teki koyu sahneyle aynı. a1 tek aşama: S, 5 s sayım, 30 s sağ el dirsek masada sabit (O2'den sonra titreme kıyası a1'de; burada tek tekrar, yalnız rakam).
 
 **Sürücüyü 60 Hz'e geri al** (aynı pencere, OK) ve bir kez daha açıp 60 Hz'i gör. Karşılaştırmalar (bu üçünde `rule` satırlarına bakma, yalnız tablo):
 
 ```powershell
 python tools\hand_probe.py --compare data\faz2\hands_o3-pl60-bright_*.npz data\faz2\hands_o3-pl50-bright_*.npz | Tee-Object -Append data\faz2\o3.txt
 python tools\hand_probe.py --compare data\faz2\hands_o3-d-dark-auto_*.npz data\faz2\hands_o3-pl50-dark_*.npz | Tee-Object -Append data\faz2\o3.txt
-python tools\hand_probe.py --compare data\faz2\hands_o3-c-640_*.npz data\faz2\hands_o3-pl50-a2_*.npz | Tee-Object -Append data\faz2\o3.txt
+python tools\hand_probe.py --compare data\faz2\hands_o3-c-640_*.npz data\faz2\hands_o3-pl50-a1_*.npz | Tee-Object -Append data\faz2\o3.txt
 ```
 
 **H9:** koyu sahnede `intervals ~… ms share` satırları: 60 Hz'de 50 / 66,7 ms (20 / 15 fps), 50 Hz'de 40 / 50 ms (25 / 20 fps) basamakları mı ağır basıyor. **H10:** `brightness 8-12 Hz rms` 60 Hz'de 50 Hz'dekinden yüksek mi; iki ayarda da ~0 ise lamba titremiyor, H10 sınanamaz.
@@ -490,23 +496,26 @@ Sürücü penceresinde: **Camera Control → Exposure**: Auto kutusu işaretli (
 | `resolution`, `exposure` | kaydın ayarı; `driver` = `--exposure` verilmedi (sürücü neyse) |
 | `unique fps`, `valid (S9)` | çalıştırmanın tamamında benzersiz fps; `True` = ≥ 28 ve kamera uyarısı 0 s |
 | `inference`, `retrieve()`, `frame->result` | p50, ms |
-| `a0 / a2 palm x hf px`, `cent (0.625)`, `/ width` | σ_hf (O2'deki gibi), aşama türünün tekrar ortalaması; `-` = o kayıtta o aşama yok |
+| `a0 / a1 / a2 palm x hf px`, `cent (0.625)`, `/ width` | σ_hf (O2'deki gibi), aşama türünün tekrar ortalaması; `-` = o kayıtta o aşama yok |
 | `a2 detection (min)` | a2 tekrarlarının en düşük tespit oranı |
 | `a2 size sigma rel.`, `a2 hand size / width` | el büyüklüğünün göreli gürültüsü; el büyüklüğünün görüntü genişliğine oranı |
 | `b vibrato A cent` | b turunun vibrato genliği |
 | `brightness 8-12 Hz rms` | kare parlaklığının 8–12 Hz bandı (0–255 ölçeğinde) |
 | `intervals ~… ms share` | benzersiz kare aralıklarının o basamağa en yakın olanlarının payı (33,3 = 30 fps, 40 = 25, 50 = 20, 66,7 = 15, 100 = 10) |
-| `rule c`, `rule d` | kuralın rakamları ve evet/hayır; `-` = gereken aşama yok |
+| `a1 spread over repeats` | a1 tekrarlarının yayılımı ((en çok − en az) / ortalama); > 0,20 ise kurallar `-` |
+| `aB detection (reach)` | aB'nin (yaklaş / uzaklaş) tespit oranı: uzak ve yakın elde tespit |
+| `rule c conditions`, `rule c gain`, `rule c`, `rule d` | kuralın rakamları ve evet/hayır; `-` = gereken aşama yok, yayılım > %20 ya da karar rakamlarla konuşulacak |
 
 ### 5.7 Cevap şablonu (O3)
 
 ```
 O3 — tarih/saat: …  prizde: evet/hayır  ışık O2'deki gibi: evet/hayır  hava: güneşli/bulutlu/akşam
-5.1 testler: OK/hata  referans: eldiven/yok  PITCH present: … %
+5.1 testler: OK/hata
 5.2 o3-c-640: tamamlandı evet/hayır, validity …   o3-c-720: requested -> …, tamamlandı evet/hayır, validity …
-5.2 rule c: yes/no/-  (a2 jitter x…, fps …, frame->result +… ms)  görüş açısı aynı mı (size/width): …
+5.2 a1 spread: 640 … / 720 …   rule c conditions: yes/no  gain: yes/no (a1 jitter x…)  rule c: yes/no/-
+5.2 aB detection: 640 … / 720 …   görüş açısı aynı mı (size/width): …
 5.3 -6: set_manual/set_value/exposure_read: …  restored OK: evet/hayır   -7: …  restored OK: evet/hayır
-5.3 rule d: -6 yes/no/-  -7 yes/no/-   koyu sahne unique fps: auto … / -6 … / -7 …
+5.3 a1 spread: -6 … / -7 …   rule d: -6 yes/no/-  -7 yes/no/-   koyu sahne unique fps: auto … / -6 … / -7 …
 5.3 görüntü sabit pozlamada nasıl: …  (ışık değişti, o3-d-auto eklendi: evet/hayır)
 5.4 50 Hz OK ile kaydedildi ve ikinci açılışta kaldı: evet/hayır   60 Hz'e geri alındı: evet/hayır
 5.4 koyu sahne basamakları (en büyük iki pay): 60 Hz … / 50 Hz …   8-12 Hz rms: 60 … / 50 …
@@ -549,10 +558,12 @@ e4'teki dönüş süresi `IN` komutundan ilk PITCH karesine kadar ölçülür: s
 Faz 1'in AudioEngine'i aynı süreçte, genlik 0 (ses çıkmaz), switchinterval 1 ms, çıkış [15]; GIL nabzı kapalı (nabız ses callback'iyle GIL için yarışır). Önlem olarak Windows sesi %30.
 
 ```powershell
-python -u tools\hand_probe.py --audio-device 15 --duration 600 --label o4-f | Tee-Object -Append data\faz2\o4.txt
+python -u tools\hand_probe.py --audio-device 15 --duration 600 --label o4-f --pulse-reference "data\faz2\hands_still_*.npz" | Tee-Object -Append data\faz2\o4.txt
 ```
 
 Açılışta `Audio: silent AudioEngine on [15], amplitude 0, switchinterval 1 ms; GIL pulse off`. 10 dk boyunca iki el çalar gibi serbest hareket. **3., 5. ve 7. dakikalarda** tarayıcıyı aç (görev çubuğundan, probe penceresine tıklamadan), bir sayfayı ~30 s kaydır, tarayıcıyı küçült; zamanları şablona yaz. Süre bitince pencere kapanır; önce el özeti, sonra Faz 1'in ses raporu (`[hands-o4-f] …`) gelir, ses kaydı `data\faz2\engine_hands-o4-f_*.npz`'ye.
+
+`--pulse-reference`: O2'nin nabızlı çalıştırması (`hands_still_*`, en yenisi); nabız rakamları ses bölümünde yan yana basılır (f'nin kendisinde nabız kapalı).
 
 **Ölçüt (Faz 1'inki):** `MANDATORY lost blocks <= 3: PASS`. Olaylar ve > 20 ms aralıklar tanı (Faz 1'deki gibi). LOST > 3 ise ayrı ses süreci tetikleyicisi (Açık konu 4) Faz 3'ten önce bilinmiş olur: karar değil, yaz.
 
@@ -571,6 +582,7 @@ python tools\hand_probe.py --reanalyze data\faz2\hands_o4-*.npz
 | `e4 IN cue -> first PITCH frame` | her dönüş, ms (tepki dahil) |
 | `H7` | rakam ve evet/hayır: e1 ve e2'de etiket en az bir kez ters döner, e1'de rol değişimi 0 |
 | ses raporu | Faz 1'deki gibi: LOST, olaylar, callback süresi ve aralığı ([faz1.md](faz1.md)) |
+| `Audio callbacks next to inference` | ses callback'inin gecikmesi (aralık − 5,333 ms), aralık bir çıkarımla çakışıyorsa "inside", değilse "outside": p50 / p95 / max ve > 5 / 10 / 15 / 20 ms sayıları; nabızla aynı ayrım. Altında O2 nabzının rakamları (`GIL pulse of still`: içeride max 19,29 ms). Sonra her kayıp olayı ve her > 20 ms aralık: zaman, aralık, çakıştığı en uzun çıkarım ve UI turu. Ses tamponu ~22 ms: çıkarım içinde 20 ms'ye yaklaşan gecikmeler olayların yanında mı, ona bak |
 | `GIL pulse (off)` | f'de nabız kapalı; H8'in nabız kısmı O1'den (ab) |
 
 ### 6.5 Cevap şablonu (O4)
@@ -580,7 +592,8 @@ O4 — tarih/saat: …  prizde: evet/hayır  ışık O2'deki gibi: evet/hayır
 6.2 senaryo e: tamamlandı evet/hayır  P ile tekrarlanan: …  validity: VALID/INVALID
 6.2 e3'te eller çaprazda 2 s durdu: evet/hayır   e4'te dışarıda el tamamen kadraj dışıydı: evet/hayır
 6.3 f: açılış satırı doğru: evet/hayır  tarayıcı: … / … / … dk  pencereye tıkladım: evet/hayır
-6.3 LOST: …  PASS/FAIL  olay: …  > 20 ms aralık: …   ses duyuldu mu: evet/hayır
+6.3 LOST: …  PASS/FAIL  olay: …  > 20 ms aralık: … (çıkarımla çakışan: …)   ses duyuldu mu: evet/hayır
+6.3 callback late max: inside … / outside … ms   nabız (O2) inside max 19,29 / outside 9,17 ms
 Not: …
 ```
 
@@ -592,7 +605,7 @@ Ayrıca `data\faz2\o4.txt`, `hands_o4-*.json`, `engine_hands-o4-f_*.json`.
 
 - **Bulutta (kamera ve ekran yok; ölçüm değil):** özellik hesabı (avuç merkezi, tek nokta, el büyüklüğü, ekran yarısı ataması, px → cent; bağımsız gürültüde √5, ortak gürültüde 1 kazanç); kamera thread'i sahte capture ve sahte saatle (ayar sırası, kopya kare, ısınma, uyarı, okuma hataları); zaman damgası; kayıt ve `--reanalyze`; GIL nabzı; model indirme ve hash; gerçek MediaPipe (VIDEO, IMAGE, LIVE_STREAM) boş ve örnek görüntülerde; çıkarımın GIL'i bıraktığı (nabız gecikmesi çıkarım içinde de ~0,1–0,6 ms); sahte kamera + sanal ekranla `hand_probe` uçtan uca (pencere, overlay, özet, kare kaydı); kayıtlı karelerde üç modun karşılaştırması.
 - **Bulutta (PR B, ölçüm değil):** senaryo durum makinesi (S, P, iptal ve tekrar, UI donmasında planlanan aşama sınırları); titreme analizi bilinen gürültü, sinüs ve boşluklu sentetik kayıtlarla (σ_hf, Welch genliği, oran, cent, aB aralığı, vibrato tepe / genlik / dB, H1–H5 kontrolleri); UI donması ve gösterilmeyen kareler; sahte kamera + sanal ekranla `--scenario still` ve `--scenario vibrato` uçtan uca (şerit, geri sayım, özet).
-- **Bulutta (PR B c–f, ölçüm değil):** `compare` ve `loss` aşama listeleri, komutların planlanan anları (UI donsa da), iptalde bekleyen komutların düşmesi; DSHOW pozlama ayarı ve geri yüklemesi sahte capture ile (sıra: Manual bayrağı, sonra değer; Auto'ya ve elle değere dönüş); el kaybı analizi senaryolu sentetik kayıtla (kısa / uzun kayıp, etiket dönmesi, rol değişimi, e4 dönüş süresi, H7); kare aralığı basamakları ve parlaklık spektrumunda 10 Hz tepe; `--compare` kuralları ve eksik aşamada `-`; sessiz ses motorunun genliği 0 başlaması ve Faz 1 raporunu yazması (ses kartı olmadan, callback yok); sahte kamera + sanal ekranla `--scenario loss` uçtan uca.
+- **Bulutta (PR B c–f, ölçüm değil):** `compare` ve `loss` aşama listeleri, komutların planlanan anları (UI donsa da), iptalde bekleyen komutların düşmesi; DSHOW pozlama ayarı ve geri yüklemesi sahte capture ile (sıra: Manual bayrağı, sonra değer; Auto'ya ve elle değere dönüş); el kaybı analizi senaryolu sentetik kayıtla (kısa / uzun kayıp, etiket dönmesi, rol değişimi, e4 dönüş süresi, H7); kare aralığı basamakları ve parlaklık spektrumunda 10 Hz tepe; `--compare` kuralları ve eksik aşamada `-`; sessiz ses motorunun genliği 0 başlaması ve Faz 1 raporunu yazması (ses kartı olmadan, callback yok); sahte kamera + sanal ekranla `--scenario loss` uçtan uca. O2 sonrası: a1'e dayanan c / d kuralları (yayılım > %20'de `-`, yalnız tespit kazancında `-`); f'nin ses callback'i ile çıkarım ayrımı, kayıp olaylarının çakıştığı çıkarım ve UI turu, nabız referansı sentetik kayıtla ve sahte bir callback thread'iyle uçtan uca (ses kartı yok; ölçüm değil).
 - **Windows'ta test edilecek (O3):** 1280×720'nin gerçekten 30 fps açılması ve pencerenin sığması, `--exposure -6 / -7`'nin sürücüde kabulü ve okunan değer, çıkışta Auto'ya dönüş (sürücü penceresinde), Power Line 50 Hz'in kalıcılığı, gerçek fps basamakları ve parlaklık titremesi.
 - **Windows'ta test edilecek (O4):** kırmızı komutların okunurluğu ve zamanlaması, gerçek el kayıpları ve etiket dönmeleri, AudioEngine'in hand_probe ile aynı süreçte açılması ve LOST.
 - **Windows'ta test edilecek (O2):** şeridin okunurluğu ve S / P tuşları, gerçek elde tespit ve boşluklar, eldivenin tespiti, gerçek titreme ve vibrato rakamları.

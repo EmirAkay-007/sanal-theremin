@@ -97,8 +97,8 @@ src/theremin/
                         Range resume), verify
   handrec.py            per-frame raw record (.npz/.json) written by three threads
   hand_analysis.py      summary: camera (validity, interval steps, brightness spectrum),
-                        stage times, detection, UI stalls, GIL pulse, run comparison
-                        (rules c / d)
+                        stage times, detection, UI stalls, GIL pulse (tails), run comparison
+                        (rules c / d on a1), scenario f audio callbacks next to inference
   scenario.py           Phase 2 B: guided stages (still a0-aB, vibrato b, compare,
                         loss e1-e5 with cues), Runner driven by the UI clock (S starts,
                         P holds and repeats; boundaries at planned times)

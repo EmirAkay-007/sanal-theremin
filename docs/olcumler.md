@@ -443,6 +443,7 @@ Plan: [plan-faz2.md](plan-faz2.md); rehber: [faz2.md](faz2.md). Geçerlilik: ça
 | Oturum | Tarih | Lamba tipi | Power Line Frequency | Kapak üst kenarı (cm) | Kamera–el (cm) | Referans el büyüklüğü (px) | Parlaklık ort. | Not |
 |---|---|---|---|---|---|---|---|---|
 | O1 | 2026-10-25 | LED | 60 Hz (şebeke 50 Hz) | ~27 (masadan) | 55–60 (yüz–kamera 45–50) | yok (yazıcı yok) | 91,2 | koyu üst; ölçekleme %125; sürücü: Backlight Comp 3, Exposure −6 (Auto), Gain 1, White Balance 4600 (Auto). Şablonda boş: prizde, güç modu, perde, tavan ışığı, yerleşim işaretlendi |
+| O2 | 2026-10-25 | … | … | … | … | yok (sabitleyecek bir şey bulunamadı) | … | O2 cevap şablonu (o2-sablon.txt) mesaja eklenmemişti; boş hücreler şablon gelince doldurulur |
 
 ### O1 — kurulum, serbest çalıştırma, GIL nabzı (`tools/hand_probe.py`, PR A)
 
@@ -462,7 +463,28 @@ Emir, 2026-10-25. Kayıt `hands_o1-free_20261025-191735` (120 s, `--gil-pulse ab
 - **Model indirme:** ilk indirme 7 429 728 / 7 819 105 baytta koptu (IncompleteRead) ve araç bunu "hash mismatch" diye bildirdi (düzeltildi, [kararlar.md](kararlar.md) D3). Dosya `curl.exe -C -` ile alındı, hash doğru.
 - **MediaPipe uyarısı** `landmark_projection_calculator.cc:81 Using NORM_RECT without IMAGE_DIMENSIONS …`: kaynaktan incelendi, zararsız (ROI pikselde kare; [plan-faz2.md](plan-faz2.md) Bölüm 2).
 
-Sonraki ölçümler (O2–O4, PR B): avuç merkezi ve tek nokta titremesi ayrı ayrı, el büyüklüğü, vibrato, 720p, pozlama, el kaybı ve etiket, sessiz ses motoruyla LOST.
+### O2 — sabit el ve vibrato (`--scenario still --stages a1,a2,aB`, `--scenario vibrato`, PR B)
+
+Emir, 2026-10-25. Sabit referans yok (a0 yok). İki çalıştırma da **geçerli (S9)**: benzersiz 29,91 fps, uyarı 0 s, UI donması 0. Cent: 400 / 320 px bölge (9 / 11,25 cent/px). σ_hf = 1 s kayan ortalama çıkarıldıktan sonraki σ; "raw" = doğrusal eğilim çıkarılmış ham σ; yayılım = (en çok − en az) / ortalama, 3 tekrar.
+
+| Ölçü | a1 (dirsek masada) | a2 (çalma duruşu) |
+|---|---|---|
+| avuç x σ_hf (px) | 0,23 (yayılım %12) | 0,27 (0,20 … 0,33, yayılım %45) |
+| avuç x σ_hf (cent, 400 / 320 px) | 2,1 / 2,6 | 2,5 / 3,1 |
+| avuç x raw σ (px) | 0,66 | 1,17 (~10 cent; < 1 Hz kayma) |
+| tek nokta / avuç (a1 / a2): 9 | 1,00 | 0,99 |
+| 0 (bilek) | 2,05 | 1,83 |
+| 8 (işaret parmağı ucu) | 1,29 | 1,30 |
+
+- **El büyüklüğü (a2):** σ_hf 0,53 px = %0,66 = 15,8 cent (aB aralığı p5 45,1 / p95 166,0 px).
+- **8–12 Hz rms, avuç x:** 0,08–0,09 px.
+- **Vibrato (3 tur):** tepe 5,75 / 6,00 / 5,75 Hz; genlik A 47,2 / 43,0 / 29,2 cent; steady kısmına göre +34,3 / +31,6 / +29,5 dB; 9 / avuç 1,09–1,13.
+- **Süreler:** çıkarım (2 el) p50 15,87 ms (still), 14,27 ms (vibrato); kare → sonuç p50 16,47 / 14,88 ms.
+- **GIL nabzı (açık, ses yok):** gecikme p50 0,61 ms çıkarım içinde ve dışında; max çıkarım içinde 19,29 ms, dışında 9,17 ms (still); vibrato'da 11,83 / 8,26 ms. Ses tamponu ~22 ms (Faz 0, shared 'low'): O4'teki f raporu ses callback gecikmesini aynı ayrımla (çıkarım içi / dışı) ve bu nabız rakamlarıyla yan yana gösterir.
+- **Hipotezler** (Emir'in değerlendirmesi, [kararlar.md](kararlar.md) "O2 sonuçları"): H1 sayısal olarak evet, yorumu sınırlı; H2 ölçülemedi; H3 evet; H4 evet; H5 evet.
+- **Yavaş kayma** (raw ≈ 10 cent) elin doğal hareketi; Faz 4 filtresinin hedefi > 1 Hz titreme, bu kayma değil.
+
+Sonraki ölçümler (O3–O4, PR B): 720p, pozlama, Power Line 60 / 50 Hz, el kaybı ve etiket, sessiz ses motoruyla LOST.
 
 ## Ubuntu 24.04 karşılaştırması
 

@@ -252,3 +252,20 @@ Kaynak: Emir'in O1 sonuçları ve düzeltme listesi (2026-10-25). Ayrıntı: [pl
 | D3 | Model indirme | Boyut Content-Length / beklenen boyutla karşılaştırılır; eksikse "download incomplete", 4 deneme, HTTP Range ile sürdürme; hash uyuşmazlığı yalnız tam dosyada. |
 | D4 | NORM_RECT uyarısı | Zararsız: el grafikleri ROI'yi pikselde kare kuruyor (`square_long`); kod değişmedi. |
 | D5 | Power Line Frequency | O3'e kadar **60 Hz kalır**; O3'te 50 Hz ile karşılaştırılır (aydınlık / koyu sahne fps, parlaklık spektrumu, titreme), oturum sonunda 60 Hz'e geri alınır. Faz 0'daki "50 Hz titreme önleme" hipotezi 60 Hz olarak düzeltildi (hâlâ hipotez, H9). S11'in pozlama kararı bu karşılaştırmadan sonra konuşulur. Düzeltme 2'deki "değiştirilmez" yalnız O3 için kalktı. |
+
+## 2026-10-25 — O2 sonuçları (PR B)
+
+Kaynak: Emir'in O2 sonuçları ve değerlendirmesi (2026-10-25). Rakamlar: [olcumler.md](olcumler.md) "O2". Referans yoktu (a0 yok).
+
+| # | Konu | Kayıt |
+|---|---|---|
+| H1 | Tek nokta / avuç merkezi | **Sayısal olarak evet** (9 / avuç 1,00 < √5 = 2,24), **yorum sınırlı:** a0 olmadığı için oranın 1 çıkması "modelin hataları noktalar arasında bağımlı" mı, yoksa "ölçülen σ'nın çoğu elin katı-cisim hareketi (bütün noktalarda aynı)" mı, ayrılamıyor. Pratik sonuç: avuç ≈ 9; bilek (0) 2× gürültülü. |
+| H2 | Referansın titremesi | **Ölçülemedi** (referans yok). |
+| H3 | El büyüklüğü x'ten gürültülü | **Evet:** el büyüklüğü (B) x'ten (A) ~6× gürültülü (15,8 / 2,5 cent). Perde özelliği kararı Faz 3'te; bu, A için güçlü veri. |
+| H4 | a2 titremesi < 10 cent, filtresiz | **Evet:** 2,5 cent. |
+| H5 | Vibrato 4–7 Hz, ≥ +10 dB | **Evet:** üç turda da 5,75–6,00 Hz, ~30 dB. |
+| O2-1 | Yavaş kayma | raw ≈ 10 cent (< 1 Hz) elin doğal hareketi; Faz 4 filtresinin hedefi > 1 Hz titreme, bu kayma değil. |
+| O2-2 | c / d kıyasının dayanağı (Emir'in isteği 1; seçim [plan-faz2.md](plan-faz2.md) 8 c) | a2'nin tekrarlar arası yayılımı %45: S12'nin "%20 daha az titreme" kuralı a2 üzerinde ayırt edici olamaz. **Seçim: kıyas a1'e dayanır** (a1 3 tekrar; a2 3 tekrar çalma duruşu olarak raporlanır, kurala girmez). Gerekçe plan 8 c'de. a1'in yayılımı O3'te yeniden ölçülür; O3'te de > %20 çıkarsa kural karar vermez (`-`), S12 gereği rakamlarla konuşulur. **Emir'in onayını bekliyor.** |
+| O2-3 | Kural c'nin metni (Emir'in isteği 2) | Referans yok, toplam σ_hf zaten 2,1–2,5 cent: 720p'nin titremeye etkisi üstten sınırlı. **Yeni metin (başlangıç önerisi):** önce şartlar: benzersiz fps ≥ 28, kare → sonuç p50 ≤ +5 ms, tespit (a1 / a2 / aB en düşüğü) ≥ %99; sonra kazanç: a1 titremesi ≤ 0,8×. Şartlar tutup titreme kazancı yoksa ama aB'de (erişim aralığı, uzak el) tespit 640'tan yüksekse karar rakamlarla konuşulur (eşik yok). Şartlardan biri tutmazsa 640. **Emir'in onayını bekliyor.** |
+| O2-4 | f raporu (Emir'in isteği 3) | O2'de nabız çıkarım içinde max 19,29 ms (ses tamponu ~22 ms). f'de nabız kapalı kalır (düzeltme 1); rapor ses callback gecikmesini nabızla aynı ayrımla (çıkarım içi / dışı, > 5 / 10 / 15 / 20 ms sayıları) verir, her > 20 ms aralığı ve kayıp olayını çakıştığı çıkarım ve UI turu süresiyle listeler, `--pulse-reference` ile O2'nin nabız rakamlarını yanına yazar. |
+
