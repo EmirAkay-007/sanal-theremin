@@ -324,7 +324,7 @@ class Painter:
 
 def panel_lines(live: LiveResult | None, cam: CameraSource, tracker_info: dict, pulse_mode: str,
                 elapsed: float, duration: float, pitch_map: PitchMap, w: int) -> list:
-    fps, p50 = cam.monitor.stats()
+    fps, p50 = cam.monitor.snapshot      # stats() would iterate a deque the camera thread changes
     lines = [(f"Hand probe  mediapipe {tracker_info['mediapipe']}  "
               f"{tracker_info['running_mode'].upper()} CPU", TEXT), ("", TEXT)]
     lines.append((f"camera   unique {fps:5.1f} fps   p50 {p50:5.1f} ms", TEXT))

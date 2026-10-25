@@ -151,6 +151,9 @@ class UniqueMonitor:
         self.min_fps = min_fps
         self.max_p50_ms = max_p50_ms
         self._t: collections.deque[float] = collections.deque()
+        # (unique fps, p50 ms) after the last update: other threads read this
+        # tuple instead of iterating the deque while the camera thread changes it.
+        self.snapshot: tuple[float, float] = (float("nan"), float("nan"))
 
     def update(self, t: float, dup: bool) -> None:
         if dup:
@@ -158,6 +161,7 @@ class UniqueMonitor:
         self._t.append(t)
         while self._t and self._t[0] < t - self.window_s:
             self._t.popleft()
+        self.snapshot = self.stats()
 
     def full(self) -> bool:
         return len(self._t) >= 2 and self._t[-1] - self._t[0] >= 0.9 * self.window_s
@@ -173,7 +177,7 @@ class UniqueMonitor:
     def warning(self) -> bool:
         if not self.full():
             return False
-        fps, p50 = self.stats()
+        fps, p50 = self.snapshot
         return fps < self.min_fps or p50 > self.max_p50_ms
 
 
@@ -256,7 +260,7 @@ class CameraSource(threading.Thread):
         if warn != self.warning:
             self.warning = warn
             if self.recorder is not None:
-                fps, p50 = self.monitor.stats()
+                fps, p50 = self.monitor.snapshot
                 self.recorder.event(t, "camera_warning_on" if warn else "camera_warning_off",
                                     f"unique {fps:.1f} fps, p50 {p50:.1f} ms")
 

@@ -134,6 +134,7 @@ class MonitorTest(unittest.TestCase):
     def test_normal_camera_no_warning(self):
         m = self.feed(29.9)
         fps, p50 = m.stats()
+        self.assertEqual(m.snapshot, (fps, p50))
         self.assertAlmostEqual(fps, 29.9, delta=0.1)
         self.assertAlmostEqual(p50, 1000 / 29.9, delta=0.1)
         self.assertFalse(m.warning())
