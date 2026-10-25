@@ -14,6 +14,9 @@ Checks:
      module.
   4. The theremin package is importable from this repository's src/
      (editable install done by the setup scripts).
+  5. The MediaPipe model file (models/hand_landmarker.task, Phase 2) is
+     there and its SHA-256 matches. Only a warning: the setup scripts run
+     before "python scripts/fetch_model.py".
 
 Exit code 0 when all checks pass, 1 otherwise. sounddevice is not imported
 here: on Linux it needs the system library libportaudio2, which is not a
@@ -122,6 +125,21 @@ def check_package() -> list[str]:
     return []
 
 
+def check_model() -> list[str]:
+    """Warning only (printed, never an error): the model is fetched after setup."""
+    try:
+        from theremin import model
+    except ImportError:
+        print("  WARNING: theremin not importable, model not checked")
+        return []
+    try:
+        model.verify()
+        print(f"  {model.DEFAULT_MODEL_PATH} SHA-256 OK")
+    except model.ModelError as exc:
+        print(f"  WARNING: {exc}")
+    return []
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]} at {sys.executable}")
     errors: list[str] = []
@@ -130,6 +148,7 @@ def main() -> int:
         ("sys.path isolation", check_sys_path),
         ("OpenCV packages", check_opencv),
         ("theremin package (editable install)", check_package),
+        ("hand landmarker model (Phase 2)", check_model),
     ):
         print(f"[check] {title}")
         result = check()
